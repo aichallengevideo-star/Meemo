@@ -1,36 +1,81 @@
 package com.meemo.app.voice
 
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import com.meemo.app.core.CloudTtsConfig
+import com.meemo.app.core.VoiceMood
 import com.meemo.app.core.VoiceOption
+import com.meemo.app.core.VoiceProsody
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.sin
 
 /**
- * Lifecycle-safe wrapper around Android [TextToSpeech].
- * Supports installed voice enumeration, configurable rate/pitch (warm feminine robotic tuning),
- * immediate stop/mute interruption, and speaking-state callbacks.
+ * Upgraded MEEMO Voice Engine:
+ * 1. Prioritizes high-quality HD neural Android voices (en-IN / hi-IN / en-US soft female hints)
+ *    instead of forcing flat legacy offline voices!
+ * 2. Inserts subtle natural prosody pauses between sentences/clauses so speech feels warm & alive.
+ * 3. Supports optional ultra-natural Cloud Neural TTS (ElevenLabs / OpenAI-compat / Kokoro)
+ *    with seamless automatic fallback to Phone HD TTS.
+ * 4. Emits smooth speaking pulse levels so MEEMO's glowing orb dances while she talks.
  */
 class VoiceOutputManager(
-    context: Context,
+    private val context: Context,
     private val onReadyChanged: (Boolean, List<VoiceOption>) -> Unit,
     private val onSpeakingChanged: (Boolean) -> Unit,
+    private val onSpeakingPulse: (Float) -> Unit,
+    private val onBadgeChanged: (String) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val cloudTts = NeuralCloudTtsClient(context.applicationContext)
+
     private var tts: TextToSpeech? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var synthJob: Job? = null
     private var isReady = false
     private var cachedVoices: List<Voice> = emptyList()
 
     private var selectedVoiceName: String = ""
-    private var speechRate: Float = 0.98f
-    private var pitch: Float = 1.10f
+    private var speechRate: Float = VoiceMood.SOFT_WARM.rate
+    private var pitch: Float = VoiceMood.SOFT_WARM.pitch
+    private var currentMood: VoiceMood = VoiceMood.SOFT_WARM
+    private var cloudConfig: CloudTtsConfig = CloudTtsConfig()
+
+    private var activeFinalUtteranceId: String? = null
+    private var isPulseRunning = false
+    private var pulseTick = 0
+
+    private val pulseRunnable = object : Runnable {
+        override fun run() {
+            if (!isPulseRunning) return
+            pulseTick++
+            val wave = ((sin(pulseTick * 0.55) * 0.5 + 0.5) * 0.65 + 0.25).toFloat()
+            onSpeakingPulse(wave)
+            mainHandler.postDelayed(this, 85L)
+        }
+    }
 
     init {
+        initAndroidTts()
+    }
+
+    private fun initAndroidTts() {
         try {
             tts = TextToSpeech(context.applicationContext) { status ->
                 mainHandler.post {
@@ -39,16 +84,27 @@ class VoiceOutputManager(
                         isReady = true
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
-                                mainHandler.post { onSpeakingChanged(true) }
+                                mainHandler.post {
+                                    startPulse()
+                                    onSpeakingChanged(true)
+                                }
                             }
 
                             override fun onDone(utteranceId: String?) {
-                                mainHandler.post { onSpeakingChanged(false) }
+                                mainHandler.post {
+                                    if (utteranceId == null || utteranceId == activeFinalUtteranceId) {
+                                        activeFinalUtteranceId = null
+                                        stopPulse()
+                                        onSpeakingChanged(false)
+                                    }
+                                }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
                                 mainHandler.post {
+                                    activeFinalUtteranceId = null
+                                    stopPulse()
                                     onSpeakingChanged(false)
                                     onError("Voice output hit an error.")
                                 }
@@ -56,24 +112,41 @@ class VoiceOutputManager(
 
                             override fun onError(utteranceId: String?, errorCode: Int) {
                                 mainHandler.post {
+                                    activeFinalUtteranceId = null
+                                    stopPulse()
                                     onSpeakingChanged(false)
                                     onError("Voice output error (code $errorCode).")
                                 }
                             }
 
                             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                                mainHandler.post { onSpeakingChanged(false) }
+                                mainHandler.post {
+                                    if (utteranceId == null || utteranceId == activeFinalUtteranceId) {
+                                        activeFinalUtteranceId = null
+                                        stopPulse()
+                                        onSpeakingChanged(false)
+                                    }
+                                }
                             }
                         })
 
-                        cachedVoices = loadAvailableVoices(engine)
+                        cachedVoices = loadRankedVoices(engine)
                         applyConfigInternal()
                         val options = cachedVoices.map { v ->
+                            val isHd = v.quality >= Voice.QUALITY_HIGH || v.name.contains("network", ignoreCase = true)
+                            val score = VoiceProsody.scoreVoice(
+                                name = v.name,
+                                localeTag = v.locale?.toLanguageTag().orEmpty(),
+                                quality = v.quality,
+                                isNetwork = v.isNetworkConnectionRequired
+                            )
                             VoiceOption(
                                 name = v.name,
-                                displayLabel = formatVoiceLabel(v),
+                                displayLabel = formatVoiceLabel(v, isHd),
                                 localeTag = v.locale?.toLanguageTag().orEmpty(),
-                                isOffline = !v.isNetworkConnectionRequired
+                                isOffline = !v.isNetworkConnectionRequired,
+                                isHighQuality = isHd,
+                                score = score
                             )
                         }
                         onReadyChanged(true, options)
@@ -91,28 +164,124 @@ class VoiceOutputManager(
         }
     }
 
-    fun updateConfig(voiceName: String, rate: Float, pitchValue: Float) {
+    fun updateConfig(
+        voiceName: String,
+        rate: Float,
+        pitchValue: Float,
+        mood: VoiceMood,
+        cloudTtsConfig: CloudTtsConfig
+    ) {
         selectedVoiceName = voiceName
-        speechRate = rate.coerceIn(0.6f, 1.6f)
-        pitch = pitchValue.coerceIn(0.6f, 1.6f)
+        speechRate = rate.coerceIn(0.7f, 1.45f)
+        pitch = pitchValue.coerceIn(0.75f, 1.45f)
+        currentMood = mood
+        cloudConfig = cloudTtsConfig
         if (isReady) {
             applyConfigInternal()
         }
+        onBadgeChanged(
+            if (cloudConfig.isCloudActive) "VOICE • ${cloudConfig.provider.label}"
+            else "VOICE • HD (${mood.label})"
+        )
     }
 
     fun speak(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        stop()
+
+        if (cloudConfig.isCloudActive) {
+            onSpeakingChanged(true)
+            synthJob = scope.launch {
+                val res = cloudTts.synthesizeToTempFile(clean, cloudConfig, currentMood)
+                res.onSuccess { audioFile ->
+                    onBadgeChanged("VOICE • ${cloudConfig.provider.label}")
+                    playAudioFile(audioFile)
+                }.onFailure { err ->
+                    onError("Cloud voice fallback (${err.message ?: "error"}). Using Phone HD voice.")
+                    onBadgeChanged("VOICE • HD FALLBACK")
+                    speakWithAndroidHd(clean)
+                }
+            }
+        } else {
+            speakWithAndroidHd(clean)
+        }
+    }
+
+    private fun playAudioFile(file: File) {
+        mainHandler.post {
+            try {
+                releaseMediaPlayer()
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener { player ->
+                        startPulse()
+                        onSpeakingChanged(true)
+                        player.start()
+                    }
+                    setOnCompletionListener {
+                        stopPulse()
+                        releaseMediaPlayer()
+                        onSpeakingChanged(false)
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopPulse()
+                        releaseMediaPlayer()
+                        onSpeakingChanged(false)
+                        onError("Cloud audio playback error.")
+                        true
+                    }
+                    prepareAsync()
+                }
+                mediaPlayer = mp
+            } catch (e: Exception) {
+                stopPulse()
+                releaseMediaPlayer()
+                onSpeakingChanged(false)
+                onError("Audio playback failed: ${e.message ?: "error"}")
+            }
+        }
+    }
+
+    private fun speakWithAndroidHd(text: String) {
         if (!isReady) {
             onError("Voice engine is still initializing or unavailable.")
+            onSpeakingChanged(false)
             return
         }
         mainHandler.post {
             try {
+                val engine = tts ?: return@post
                 applyConfigInternal()
-                val utteranceId = UUID.randomUUID().toString()
-                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                val chunks = VoiceProsody.splitIntoExpressiveChunks(
+                    raw = text,
+                    sentencePauseMs = currentMood.sentencePauseMs,
+                    clausePauseMs = currentMood.clausePauseMs
+                )
+                if (chunks.isEmpty()) return@post
+
+                val finalId = UUID.randomUUID().toString()
+                activeFinalUtteranceId = finalId
+
+                chunks.forEachIndexed { idx, chunk ->
+                    val isFirst = idx == 0
+                    val isLast = idx == chunks.lastIndex
+                    val qMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                    val uid = if (isLast) finalId else "seg-${UUID.randomUUID()}"
+                    engine.speak(chunk.text, qMode, null, uid)
+                    if (!isLast && chunk.pauseAfterMs > 0L) {
+                        engine.playSilentUtterance(chunk.pauseAfterMs, TextToSpeech.QUEUE_ADD, "pause-$idx")
+                    }
+                }
             } catch (e: Exception) {
+                activeFinalUtteranceId = null
+                stopPulse()
                 onSpeakingChanged(false)
                 onError("Could not speak response: ${e.message ?: "error"}")
             }
@@ -120,7 +289,12 @@ class VoiceOutputManager(
     }
 
     fun stop() {
+        synthJob?.cancel()
+        synthJob = null
         mainHandler.post {
+            activeFinalUtteranceId = null
+            stopPulse()
+            releaseMediaPlayer()
             try {
                 tts?.stop()
             } catch (_: Exception) {
@@ -129,8 +303,24 @@ class VoiceOutputManager(
         }
     }
 
+    fun openInstallHdVoicePack() {
+        try {
+            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            onError("Open Android Settings → Text-to-Speech to download Google HD voices.")
+        }
+    }
+
     fun release() {
+        synthJob?.cancel()
+        scope.cancel()
         mainHandler.post {
+            activeFinalUtteranceId = null
+            stopPulse()
+            releaseMediaPlayer()
             try {
                 tts?.stop()
                 tts?.shutdown()
@@ -142,6 +332,31 @@ class VoiceOutputManager(
         }
     }
 
+    private fun startPulse() {
+        if (isPulseRunning) return
+        isPulseRunning = true
+        pulseTick = 0
+        mainHandler.post(pulseRunnable)
+    }
+
+    private fun stopPulse() {
+        isPulseRunning = false
+        mainHandler.removeCallbacks(pulseRunnable)
+        onSpeakingPulse(0f)
+    }
+
+    private fun releaseMediaPlayer() {
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
     private fun applyConfigInternal() {
         val engine = tts ?: return
         engine.setSpeechRate(speechRate)
@@ -150,53 +365,55 @@ class VoiceOutputManager(
         val chosen = if (selectedVoiceName.isNotBlank()) {
             cachedVoices.firstOrNull { it.name == selectedVoiceName }
         } else {
-            // Best-effort default: prefer Indian/US English offline voice with female hint if tagged
-            cachedVoices.firstOrNull {
-                val n = it.name.lowercase(Locale.ENGLISH)
-                (n.contains("female") || n.contains("tpd") || n.contains("sfg") || n.contains("en-in-x-enc")) &&
-                    !it.isNetworkConnectionRequired
-            } ?: cachedVoices.firstOrNull { !it.isNetworkConnectionRequired }
+            cachedVoices.firstOrNull()
         }
 
         if (chosen != null) {
             try {
                 engine.voice = chosen
             } catch (_: Exception) {
-                engine.language = Locale.getDefault()
+                engine.language = Locale.forLanguageTag("en-IN")
             }
         } else {
             try {
-                engine.language = Locale("en", "IN")
+                engine.language = Locale.forLanguageTag("en-IN")
             } catch (_: Exception) {
                 engine.language = Locale.US
             }
         }
     }
 
-    private fun loadAvailableVoices(engine: TextToSpeech): List<Voice> {
+    private fun loadRankedVoices(engine: TextToSpeech): List<Voice> {
         return try {
             engine.voices.orEmpty()
                 .filter { v ->
                     val lang = v.locale?.language?.lowercase(Locale.ENGLISH).orEmpty()
                     lang == "en" || lang == "hi"
                 }
-                .sortedWith(
-                    compareBy<Voice>(
-                        { it.isNetworkConnectionRequired },
-                        { !(it.locale?.country.equals("IN", ignoreCase = true)) },
-                        { it.name }
+                .sortedByDescending { v ->
+                    VoiceProsody.scoreVoice(
+                        name = v.name,
+                        localeTag = v.locale?.toLanguageTag().orEmpty(),
+                        quality = v.quality,
+                        isNetwork = v.isNetworkConnectionRequired
                     )
-                )
-                .take(24)
+                }
+                .take(20)
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun formatVoiceLabel(voice: Voice): String {
+    private fun formatVoiceLabel(voice: Voice, isHd: Boolean): String {
         val tag = voice.locale?.toLanguageTag() ?: "en"
-        val offline = if (!voice.isNetworkConnectionRequired) "Local" else "Online"
-        val shortName = voice.name.substringAfterLast("-").take(8).uppercase(Locale.ENGLISH)
-        return "$tag • $shortName ($offline)"
+        val qTag = if (isHd) "HD" else "STD"
+        val conn = if (voice.isNetworkConnectionRequired) "Net" else "Loc"
+        val code = voice.name
+            .removeSuffix("-network")
+            .removeSuffix("-local")
+            .substringAfterLast("-")
+            .take(5)
+            .uppercase(Locale.ENGLISH)
+        return "$tag • $code • $qTag/$conn"
     }
 }

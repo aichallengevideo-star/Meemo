@@ -18,5 +18,7 @@ data class VoiceOption(
     val name: String,
     val displayLabel: String,
     val localeTag: String,
-    val isOffline: Boolean
+    val isOffline: Boolean,
+    val isHighQuality: Boolean = false,
+    val score: Int = 0
 )

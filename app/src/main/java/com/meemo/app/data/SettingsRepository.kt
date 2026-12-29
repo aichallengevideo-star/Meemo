@@ -11,6 +11,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.meemo.app.ai.AiConfig
 import com.meemo.app.ai.AiMode
 import com.meemo.app.ai.AiProviderPreset
+import com.meemo.app.core.CloudTtsConfig
+import com.meemo.app.core.CloudTtsProvider
+import com.meemo.app.core.VoiceMood
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,15 +25,17 @@ data class PersistedSettings(
     val isReducedMotion: Boolean = false,
     val isMuted: Boolean = false,
     val ttsVoiceName: String = "",
-    val ttsRate: Float = 0.98f,
-    val ttsPitch: Float = 1.10f,
+    val ttsRate: Float = VoiceMood.SOFT_WARM.rate,
+    val ttsPitch: Float = VoiceMood.SOFT_WARM.pitch,
+    val voiceMood: VoiceMood = VoiceMood.SOFT_WARM,
+    val cloudTtsConfig: CloudTtsConfig = CloudTtsConfig(),
     val continuousListening: Boolean = true,
     val muteMicBeep: Boolean = true,
     val aiConfig: AiConfig = AiConfig()
 )
 
 /**
- * Local-only settings repository backed by Jetpack DataStore + Android Keystore AES-GCM for API keys.
+ * Local-only settings repository backed by Jetpack DataStore + Android Keystore AES-256-GCM.
  */
 class SettingsRepository(private val context: Context) {
 
@@ -42,6 +47,12 @@ class SettingsRepository(private val context: Context) {
         val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         val TTS_RATE = floatPreferencesKey("tts_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val VOICE_MOOD = stringPreferencesKey("voice_mood")
+        val CLOUD_TTS_PROVIDER = stringPreferencesKey("cloud_tts_provider")
+        val CLOUD_TTS_BASE_URL = stringPreferencesKey("cloud_tts_base_url")
+        val CLOUD_TTS_MODEL = stringPreferencesKey("cloud_tts_model")
+        val CLOUD_TTS_VOICE_ID = stringPreferencesKey("cloud_tts_voice_id")
+        val CLOUD_TTS_API_KEY_ENC = stringPreferencesKey("cloud_tts_api_key_enc")
         val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
         val MUTE_MIC_BEEP = booleanPreferencesKey("mute_mic_beep")
         val AI_MODE = stringPreferencesKey("ai_mode")
@@ -63,14 +74,35 @@ class SettingsRepository(private val context: Context) {
         val encKey = prefs[Keys.AI_API_KEY_ENC].orEmpty()
         val apiKey = if (encKey.isNotEmpty()) SecureKeyStore.decrypt(encKey) else ""
 
+        val mood = prefs[Keys.VOICE_MOOD]?.let { raw ->
+            VoiceMood.entries.firstOrNull { it.name == raw }
+        } ?: VoiceMood.SOFT_WARM
+
+        val ttsProvider = prefs[Keys.CLOUD_TTS_PROVIDER]?.let { raw ->
+            CloudTtsProvider.entries.firstOrNull { it.name == raw }
+        } ?: CloudTtsProvider.SYSTEM_HD
+        val ttsBase = prefs[Keys.CLOUD_TTS_BASE_URL] ?: CloudTtsProvider.ELEVENLABS.defaultBaseUrl
+        val ttsModel = prefs[Keys.CLOUD_TTS_MODEL] ?: CloudTtsProvider.ELEVENLABS.defaultModel
+        val ttsVoiceId = prefs[Keys.CLOUD_TTS_VOICE_ID] ?: CloudTtsProvider.ELEVENLABS.defaultVoiceId
+        val encTtsKey = prefs[Keys.CLOUD_TTS_API_KEY_ENC].orEmpty()
+        val ttsApiKey = if (encTtsKey.isNotEmpty()) SecureKeyStore.decrypt(encTtsKey) else ""
+
         PersistedSettings(
             preferredName = prefs[Keys.PREFERRED_NAME].orEmpty(),
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             isReducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             isMuted = prefs[Keys.MUTED] ?: false,
             ttsVoiceName = prefs[Keys.TTS_VOICE_NAME].orEmpty(),
-            ttsRate = (prefs[Keys.TTS_RATE] ?: 0.98f).coerceIn(0.6f, 1.6f),
-            ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.10f).coerceIn(0.6f, 1.6f),
+            ttsRate = (prefs[Keys.TTS_RATE] ?: mood.rate).coerceIn(0.7f, 1.45f),
+            ttsPitch = (prefs[Keys.TTS_PITCH] ?: mood.pitch).coerceIn(0.75f, 1.45f),
+            voiceMood = mood,
+            cloudTtsConfig = CloudTtsConfig(
+                provider = ttsProvider,
+                baseUrl = ttsBase,
+                model = ttsModel,
+                voiceId = ttsVoiceId,
+                apiKey = ttsApiKey
+            ),
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             muteMicBeep = prefs[Keys.MUTE_MIC_BEEP] ?: true,
             aiConfig = AiConfig(
@@ -111,11 +143,38 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setTtsRate(rate: Float) {
-        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_RATE] = rate.coerceIn(0.6f, 1.6f) }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_RATE] = rate.coerceIn(0.7f, 1.45f) }
     }
 
     suspend fun setTtsPitch(pitch: Float) {
-        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_PITCH] = pitch.coerceIn(0.6f, 1.6f) }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_PITCH] = pitch.coerceIn(0.75f, 1.45f) }
+    }
+
+    suspend fun setVoiceMood(mood: VoiceMood) {
+        context.meemoDataStore.edit { prefs ->
+            prefs[Keys.VOICE_MOOD] = mood.name
+            prefs[Keys.TTS_RATE] = mood.rate
+            prefs[Keys.TTS_PITCH] = mood.pitch
+        }
+    }
+
+    suspend fun saveCloudTtsConfig(config: CloudTtsConfig) {
+        val enc = if (config.apiKey.isNotBlank()) SecureKeyStore.encrypt(config.apiKey.trim()) else ""
+        context.meemoDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_TTS_PROVIDER] = config.provider.name
+            prefs[Keys.CLOUD_TTS_BASE_URL] = config.baseUrl.trim()
+            prefs[Keys.CLOUD_TTS_MODEL] = config.model.trim()
+            prefs[Keys.CLOUD_TTS_VOICE_ID] = config.voiceId.trim()
+            if (enc.isNotEmpty()) {
+                prefs[Keys.CLOUD_TTS_API_KEY_ENC] = enc
+            } else {
+                prefs.remove(Keys.CLOUD_TTS_API_KEY_ENC)
+            }
+        }
+    }
+
+    suspend fun clearCloudTtsKey() {
+        context.meemoDataStore.edit { prefs -> prefs.remove(Keys.CLOUD_TTS_API_KEY_ENC) }
     }
 
     suspend fun setContinuousListening(enabled: Boolean) {
