@@ -10,8 +10,10 @@ import com.meemo.app.ai.AiRouter
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.ChatMessage
 import com.meemo.app.core.ChatSender
+import com.meemo.app.core.CloudTtsConfig
 import com.meemo.app.core.DeviceTelemetryMonitor
 import com.meemo.app.core.HudUiState
+import com.meemo.app.core.VoiceMood
 import com.meemo.app.data.SettingsRepository
 import com.meemo.app.voice.VoiceInputManager
 import com.meemo.app.voice.VoiceOutputManager
@@ -51,8 +53,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         context = application.applicationContext,
         onReadyChanged = { ready, voices ->
             _uiState.update { state ->
+                // Voices are already sorted best-first (HD neural en-IN / hi-IN / en-US soft voices at top!)
                 val chosenName = if (state.ttsVoiceName.isBlank() && voices.isNotEmpty()) {
-                    voices.firstOrNull { it.isOffline }?.name ?: voices.first().name
+                    voices.first().name
                 } else state.ttsVoiceName
                 state.copy(
                     isTtsReady = ready,
@@ -68,11 +71,21 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     state.assistantState == AssistantState.SPEAKING -> AssistantState.IDLE
                     else -> state.assistantState
                 }
-                state.copy(assistantState = next)
+                state.copy(assistantState = next, audioLevel = if (speaking) state.audioLevel else 0f)
             }
             if (!speaking) {
                 maybeAutoRestartListening(delayMs = 380L)
             }
+        },
+        onSpeakingPulse = { level ->
+            _uiState.update { state ->
+                if (state.assistantState == AssistantState.SPEAKING) {
+                    state.copy(audioLevel = level)
+                } else state
+            }
+        },
+        onBadgeChanged = { badge ->
+            _uiState.update { it.copy(activeVoiceBadge = badge) }
         },
         onError = { err ->
             _uiState.update { it.copy(statusNotice = err) }
@@ -154,7 +167,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 voiceOutput.updateConfig(
                     voiceName = saved.ttsVoiceName,
                     rate = saved.ttsRate,
-                    pitchValue = saved.ttsPitch
+                    pitchValue = saved.ttsPitch,
+                    mood = saved.voiceMood,
+                    cloudTtsConfig = saved.cloudTtsConfig
                 )
                 _uiState.update { current ->
                     current.copy(
@@ -166,6 +181,8 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         ttsVoiceName = saved.ttsVoiceName,
                         ttsRate = saved.ttsRate,
                         ttsPitch = saved.ttsPitch,
+                        voiceMood = saved.voiceMood,
+                        cloudTtsConfig = saved.cloudTtsConfig,
                         continuousListeningEnabled = saved.continuousListening,
                         muteMicBeep = saved.muteMicBeep,
                         aiConfig = saved.aiConfig
@@ -371,9 +388,40 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.setTtsPitch(pitch) }
     }
 
+    fun selectVoiceMood(mood: VoiceMood) {
+        viewModelScope.launch {
+            settingsRepository.setVoiceMood(mood)
+            _uiState.update { it.copy(statusNotice = "Voice mood: ${mood.label}") }
+        }
+    }
+
+    fun saveCloudTtsConfig(config: CloudTtsConfig) {
+        viewModelScope.launch {
+            settingsRepository.saveCloudTtsConfig(config)
+            _uiState.update {
+                it.copy(
+                    statusNotice = "Voice engine set to ${config.provider.label}."
+                )
+            }
+        }
+    }
+
+    fun clearCloudTtsKey() {
+        viewModelScope.launch {
+            settingsRepository.clearCloudTtsKey()
+            _uiState.update { it.copy(statusNotice = "Cloud voice key cleared.") }
+        }
+    }
+
+    fun openInstallHdVoicePack() {
+        voiceOutput.openInstallHdVoicePack()
+    }
+
     fun testVoice() {
         val name = _uiState.value.preferredName.ifBlank { "friend" }
-        voiceOutput.speak("Good morning, $name. I'm MEEMO, your personal AI companion. Continuous voice and AI brain are ready.")
+        val moodLine = _uiState.value.voiceMood.sampleLine.replace("Hey!", "Hey $name!")
+            .replace("Hey there!", "Hey $name!")
+        voiceOutput.speak(moodLine)
     }
 
     fun requestShowMicRationale(show: Boolean) {

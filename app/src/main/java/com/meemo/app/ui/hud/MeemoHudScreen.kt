@@ -53,7 +53,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.meemo.app.ai.AiConfig
 import com.meemo.app.core.AssistantState
+import com.meemo.app.core.CloudTtsConfig
 import com.meemo.app.core.HudUiState
+import com.meemo.app.core.VoiceMood
 import com.meemo.app.ui.chat.ChatSheet
 import com.meemo.app.ui.onboarding.OnboardingNamePanel
 import com.meemo.app.ui.settings.QuickSettingsSheet
@@ -83,6 +85,10 @@ fun MeemoHudScreen(
     onClearChat: () -> Unit,
     onSaveAiConfig: (AiConfig) -> Unit,
     onClearAiKey: () -> Unit,
+    onSelectVoiceMood: (VoiceMood) -> Unit,
+    onSaveCloudTtsConfig: (CloudTtsConfig) -> Unit,
+    onClearCloudTtsKey: () -> Unit,
+    onInstallHdVoices: () -> Unit,
     onPauseOrResumeTapped: () -> Unit,
     onMinimizeTapped: () -> Unit,
     onEndSessionTapped: () -> Unit,
@@ -396,6 +402,10 @@ fun MeemoHudScreen(
             onToggleReducedMotion = onToggleReducedMotion,
             onSaveAiConfig = onSaveAiConfig,
             onClearAiKey = onClearAiKey,
+            onSelectVoiceMood = onSelectVoiceMood,
+            onSaveCloudTtsConfig = onSaveCloudTtsConfig,
+            onClearCloudTtsKey = onClearCloudTtsKey,
+            onInstallHdVoices = onInstallHdVoices,
             onSelectVoice = onSelectVoice,
             onRateChanged = onRateChanged,
             onPitchChanged = onPitchChanged,

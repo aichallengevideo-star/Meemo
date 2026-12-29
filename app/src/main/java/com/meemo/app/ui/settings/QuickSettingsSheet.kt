@@ -41,7 +41,10 @@ import com.meemo.app.ai.AiConfig
 import com.meemo.app.ai.AiMode
 import com.meemo.app.ai.AiProviderPreset
 import com.meemo.app.core.AssistantState
+import com.meemo.app.core.CloudTtsConfig
+import com.meemo.app.core.CloudTtsProvider
 import com.meemo.app.core.HudUiState
+import com.meemo.app.core.VoiceMood
 import com.meemo.app.ui.hud.HudActionButton
 import com.meemo.app.ui.theme.MeemoColors
 import java.util.Locale
@@ -67,6 +70,10 @@ fun QuickSettingsSheet(
     onToggleReducedMotion: (Boolean) -> Unit,
     onSaveAiConfig: (AiConfig) -> Unit,
     onClearAiKey: () -> Unit,
+    onSelectVoiceMood: (VoiceMood) -> Unit,
+    onSaveCloudTtsConfig: (CloudTtsConfig) -> Unit,
+    onClearCloudTtsKey: () -> Unit,
+    onInstallHdVoices: () -> Unit,
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
     onPitchChanged: (Float) -> Unit,
@@ -81,6 +88,12 @@ fun QuickSettingsSheet(
     var aiBaseUrl by remember(uiState.aiConfig.baseUrl) { mutableStateOf(uiState.aiConfig.baseUrl) }
     var aiModel by remember(uiState.aiConfig.model) { mutableStateOf(uiState.aiConfig.model) }
     var aiApiKey by remember(uiState.aiConfig.apiKey) { mutableStateOf(uiState.aiConfig.apiKey) }
+
+    var ttsProvider by remember(uiState.cloudTtsConfig.provider) { mutableStateOf(uiState.cloudTtsConfig.provider) }
+    var ttsBaseUrl by remember(uiState.cloudTtsConfig.baseUrl) { mutableStateOf(uiState.cloudTtsConfig.baseUrl) }
+    var ttsModel by remember(uiState.cloudTtsConfig.model) { mutableStateOf(uiState.cloudTtsConfig.model) }
+    var ttsVoiceId by remember(uiState.cloudTtsConfig.voiceId) { mutableStateOf(uiState.cloudTtsConfig.voiceId) }
+    var ttsApiKey by remember(uiState.cloudTtsConfig.apiKey) { mutableStateOf(uiState.cloudTtsConfig.apiKey) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -258,12 +271,127 @@ fun QuickSettingsSheet(
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
-            // Voice Output Tuning
+            // Voice Output Tuning (Upgraded: Mood Presets + HD Ranking + Optional Cloud Neural Voice)
             Text(
-                text = if (uiState.isTtsReady) "VOICE ENGINE (LIVE)" else "VOICE ENGINE (INITIALIZING)",
+                text = if (uiState.isTtsReady) "${uiState.activeVoiceBadge} (LIVE)" else "VOICE ENGINE (INITIALIZING)",
                 style = MaterialTheme.typography.labelMedium,
                 color = if (uiState.isTtsReady) MeemoColors.SuccessTeal else MeemoColors.DangerCoral
             )
+            Text("Voice Mood:", style = MaterialTheme.typography.bodyMedium)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VoiceMood.entries.forEach { mood ->
+                    PillChoice(
+                        label = mood.label,
+                        selected = uiState.voiceMood == mood,
+                        accent = MeemoColors.AmberAccent,
+                        onClick = { onSelectVoiceMood(mood) }
+                    )
+                }
+            }
+
+            Text(
+                text = "Voice Provider (Optional Neural Cloud):",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CloudTtsProvider.entries.forEach { p ->
+                    PillChoice(
+                        label = p.label,
+                        selected = ttsProvider == p,
+                        accent = MeemoColors.CyanCore,
+                        onClick = {
+                            ttsProvider = p
+                            if (p != CloudTtsProvider.SYSTEM_HD) {
+                                ttsBaseUrl = p.defaultBaseUrl
+                                ttsModel = p.defaultModel
+                                ttsVoiceId = p.defaultVoiceId
+                            }
+                        }
+                    )
+                }
+            }
+            Text(
+                text = ttsProvider.hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MeemoColors.AmberSoft
+            )
+
+            if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
+                OutlinedTextField(
+                    value = ttsBaseUrl,
+                    onValueChange = { ttsBaseUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("TTS Base URL") },
+                    colors = meemoFieldColors()
+                )
+                OutlinedTextField(
+                    value = ttsModel,
+                    onValueChange = { ttsModel = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("TTS Model") },
+                    colors = meemoFieldColors()
+                )
+                OutlinedTextField(
+                    value = ttsVoiceId,
+                    onValueChange = { ttsVoiceId = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Voice ID (e.g. Sarah / nova)") },
+                    colors = meemoFieldColors()
+                )
+                OutlinedTextField(
+                    value = ttsApiKey,
+                    onValueChange = { ttsApiKey = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("TTS API Key (encrypted locally)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = meemoFieldColors()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HudActionButton(
+                    label = "Save Voice",
+                    accentColor = MeemoColors.CyanCore,
+                    isActive = true,
+                    onClick = {
+                        onSaveCloudTtsConfig(
+                            CloudTtsConfig(
+                                provider = ttsProvider,
+                                baseUrl = ttsBaseUrl,
+                                model = ttsModel,
+                                voiceId = ttsVoiceId,
+                                apiKey = ttsApiKey
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
+                    HudActionButton(
+                        label = "Clear Key",
+                        accentColor = MeemoColors.DangerCoral,
+                        onClick = {
+                            ttsApiKey = ""
+                            onClearCloudTtsKey()
+                        },
+                        modifier = Modifier.weight(0.55f)
+                    )
+                }
+            }
+
             Text(
                 text = "Speech Rate: ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsRate)}x",
                 style = MaterialTheme.typography.bodyMedium
@@ -271,20 +399,20 @@ fun QuickSettingsSheet(
             Slider(
                 value = uiState.ttsRate,
                 onValueChange = onRateChanged,
-                valueRange = 0.7f..1.4f,
+                valueRange = 0.75f..1.35f,
                 colors = SliderDefaults.colors(
                     thumbColor = MeemoColors.CyanCore,
                     activeTrackColor = MeemoColors.CyanCore
                 )
             )
             Text(
-                text = "Pitch (Warm/Robotic Tune): ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsPitch)}",
+                text = "Pitch (Soft/Warm Tune): ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsPitch)}",
                 style = MaterialTheme.typography.bodyMedium
             )
             Slider(
                 value = uiState.ttsPitch,
                 onValueChange = onPitchChanged,
-                valueRange = 0.75f..1.45f,
+                valueRange = 0.85f..1.30f,
                 colors = SliderDefaults.colors(
                     thumbColor = MeemoColors.AmberAccent,
                     activeTrackColor = MeemoColors.AmberAccent
@@ -292,28 +420,44 @@ fun QuickSettingsSheet(
             )
 
             if (uiState.availableVoices.isNotEmpty()) {
+                Text(
+                    text = "Phone HD Voices (best neural ranked first):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MeemoColors.TextSecondary
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    uiState.availableVoices.take(8).forEach { voice ->
+                    uiState.availableVoices.take(12).forEach { voice ->
                         PillChoice(
                             label = voice.displayLabel,
                             selected = voice.name == uiState.ttsVoiceName,
-                            accent = MeemoColors.CyanCore,
+                            accent = if (voice.isHighQuality) MeemoColors.SuccessTeal else MeemoColors.CyanCore,
                             onClick = { onSelectVoice(voice.name) }
                         )
                     }
                 }
             }
 
-            HudActionButton(
-                label = "Test MEEMO Voice",
-                accentColor = MeemoColors.CyanElectric,
-                isActive = uiState.isTtsReady,
-                onClick = onTestVoice,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HudActionButton(
+                    label = "Test Voice",
+                    accentColor = MeemoColors.AmberAccent,
+                    isActive = uiState.isTtsReady,
+                    onClick = onTestVoice,
+                    modifier = Modifier.weight(1f)
+                )
+                HudActionButton(
+                    label = "HD Packs",
+                    accentColor = MeemoColors.CyanElectric,
+                    onClick = onInstallHdVoices,
+                    modifier = Modifier.weight(0.7f)
+                )
+            }
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
