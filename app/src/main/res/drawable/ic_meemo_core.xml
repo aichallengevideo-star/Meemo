@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer faint cyan guide ring -->
+    <path
+        android:strokeColor="#4400E5FF"
+        android:strokeWidth="1.5"
+        android:pathData="M54,18 A36,36 0 1,1 53.9,18" />
+    <!-- Primary cyan left arc -->
+    <path
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M54,24 A30,30 0 1,0 54,84" />
+    <!-- Primary amber-orange right arc -->
+    <path
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M58,24.5 A30,30 0 0,1 58,83.5" />
+    <!-- Inner crisp cyan iris ring -->
+    <path
+        android:strokeColor="#DFF8FF"
+        android:strokeWidth="2.0"
+        android:pathData="M54,36 A18,18 0 1,1 53.9,36" />
+    <!-- Glowing central core dot -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M54,47 A7,7 0 1,1 53.9,47" />
+    <path
+        android:fillColor="#E0F7FF"
+        android:pathData="M54,50.5 A3.5,3.5 0 1,1 53.9,50.5" />
+</vector>

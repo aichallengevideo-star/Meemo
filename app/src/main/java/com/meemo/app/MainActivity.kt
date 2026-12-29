@@ -1,0 +1,48 @@
+package com.meemo.app
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.meemo.app.ui.MeemoViewModel
+import com.meemo.app.ui.hud.MeemoHudScreen
+import com.meemo.app.ui.theme.MeemoTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MeemoViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+
+        setContent {
+            MeemoTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                MeemoHudScreen(
+                    uiState = uiState,
+                    onSubmitName = viewModel::submitPreferredName,
+                    onClearName = viewModel::clearPreferredName,
+                    onClearValidationError = viewModel::clearValidationError,
+                    onListenTapped = viewModel::onListenTapped,
+                    onMuteTapped = viewModel::toggleMute,
+                    onChatTapped = viewModel::onChatTapped,
+                    onPauseOrResumeTapped = viewModel::onPauseOrResumeTapped,
+                    onMinimizeTapped = viewModel::onMinimizeTapped,
+                    onEndSessionTapped = viewModel::onEndSessionTapped,
+                    onToggleReducedMotion = viewModel::toggleReducedMotion,
+                    onPreviewState = viewModel::previewState,
+                    onDismissNotice = viewModel::dismissNotice
+                )
+            }
+        }
+    }
+}
