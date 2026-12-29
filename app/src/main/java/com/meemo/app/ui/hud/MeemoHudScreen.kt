@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -47,15 +46,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.meemo.app.ai.AiConfig
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.HudUiState
 import com.meemo.app.ui.chat.ChatSheet
@@ -64,10 +60,10 @@ import com.meemo.app.ui.settings.QuickSettingsSheet
 import com.meemo.app.ui.theme.MeemoColors
 
 /**
- * Full-screen responsive portrait HUD combining Reference Images 1 & 2:
- * - Left vertical real-time System Diagnostics rail (RAM, ROM, CPU, Battery, Net, Uptime)
- * - Right/center luminous cyan + warm amber radial MEEMO orb reactive to live mic RMS
- * - Phase 2 live Voice STT / TTS & Chat sheet
+ * Full-screen responsive portrait HUD (Phase 3):
+ * - Left modular System Diagnostics cards (RAM, ROM, CPU, Battery/Temp, Net/Uptime)
+ * - Right/center luminous cyan + warm amber MEEMO orb coupled to live voice RMS
+ * - Polished bottom CommandDock (Comms card + Auto-Listen toggle + Hero Mic + Utility bar)
  */
 @Composable
 fun MeemoHudScreen(
@@ -78,13 +74,19 @@ fun MeemoHudScreen(
     onStartOrStopListening: () -> Unit,
     onRequestMicRationale: (Boolean) -> Unit,
     onMicPermissionDenied: () -> Unit,
+    onToggleContinuous: () -> Unit,
+    onSetContinuous: (Boolean) -> Unit,
+    onSetMuteBeep: (Boolean) -> Unit,
     onMuteTapped: () -> Unit,
     onStopSpeaking: () -> Unit,
     onSendChatMessage: (String) -> Unit,
     onClearChat: () -> Unit,
+    onSaveAiConfig: (AiConfig) -> Unit,
+    onClearAiKey: () -> Unit,
     onPauseOrResumeTapped: () -> Unit,
     onMinimizeTapped: () -> Unit,
     onEndSessionTapped: () -> Unit,
+    onAppBackgrounded: () -> Unit,
     onToggleReducedMotion: (Boolean) -> Unit,
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
@@ -125,7 +127,11 @@ fun MeemoHudScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME, Lifecycle.Event.ON_START -> isLifecycleActive = true
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecycleActive = false
+                Lifecycle.Event.ON_STOP -> {
+                    isLifecycleActive = false
+                    onAppBackgrounded()
+                }
+                Lifecycle.Event.ON_PAUSE -> isLifecycleActive = false
                 else -> Unit
             }
         }
@@ -141,7 +147,7 @@ fun MeemoHudScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 11.dp, vertical = 8.dp)
         ) {
             val isUltraNarrow = maxWidth < 340.dp
 
@@ -163,7 +169,7 @@ fun MeemoHudScreen(
                         onSettingsClick = { showSettings = true }
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     if (!uiState.isLoadingPrefs && uiState.hasCompletedOnboarding) {
                         Row(
@@ -177,15 +183,15 @@ fun MeemoHudScreen(
                                 bottomLabel = uiState.dayOfWeekLabel,
                                 sweepFraction = 0.72f,
                                 accentColor = MeemoColors.CyanCore,
-                                sizeDp = if (isUltraNarrow) 52.dp else 58.dp
+                                sizeDp = if (isUltraNarrow) 50.dp else 56.dp
                             )
                             MiniCircularGauge(
-                                topLabel = "VOICE",
-                                centerValue = if (uiState.isMuted) "OFF" else if (uiState.isTtsReady) "ON" else "..",
-                                bottomLabel = if (uiState.isMuted) "MUTED" else "LIVE",
-                                sweepFraction = if (uiState.isMuted) 0.15f else if (uiState.isTtsReady) 1f else 0.45f,
-                                accentColor = if (uiState.isMuted) MeemoColors.MutedSlate else MeemoColors.AmberAccent,
-                                sizeDp = if (isUltraNarrow) 52.dp else 58.dp
+                                topLabel = "AI",
+                                centerValue = if (uiState.aiConfig.isCloudConfigured) "HYB" else "LOC",
+                                bottomLabel = uiState.aiConfig.preset.label.take(6),
+                                sweepFraction = if (uiState.aiConfig.isCloudConfigured) 1f else 0.45f,
+                                accentColor = if (uiState.aiConfig.isCloudConfigured) MeemoColors.SuccessTeal else MeemoColors.AmberAccent,
+                                sizeDp = if (isUltraNarrow) 50.dp else 56.dp
                             )
                             MiniCircularGauge(
                                 topLabel = "CPU",
@@ -193,7 +199,7 @@ fun MeemoHudScreen(
                                 bottomLabel = uiState.telemetry.processorLabel.take(6),
                                 sweepFraction = (uiState.telemetry.cpuPercent / 100f).coerceIn(0.08f, 1f),
                                 accentColor = MeemoColors.CyanElectric,
-                                sizeDp = if (isUltraNarrow) 52.dp else 58.dp
+                                sizeDp = if (isUltraNarrow) 50.dp else 56.dp
                             )
                             MiniCircularGauge(
                                 topLabel = "MEM",
@@ -201,13 +207,13 @@ fun MeemoHudScreen(
                                 bottomLabel = "RAM",
                                 sweepFraction = uiState.telemetry.ramFraction.coerceIn(0.08f, 1f),
                                 accentColor = if (uiState.telemetry.ramPercent >= 80) MeemoColors.DangerCoral else MeemoColors.SuccessTeal,
-                                sizeDp = if (isUltraNarrow) 52.dp else 58.dp
+                                sizeDp = if (isUltraNarrow) 50.dp else 56.dp
                             )
                         }
                     }
                 }
 
-                // MAIN SCI-FI STAGE: Left Vertical Telemetry Rail + Central-Right Radial Core
+                // MAIN SCI-FI STAGE: Modular Left Telemetry Cards + Central-Right Radial Core
                 if (!uiState.isLoadingPrefs && uiState.hasCompletedOnboarding && !isUltraNarrow) {
                     Row(
                         modifier = Modifier
@@ -218,7 +224,7 @@ fun MeemoHudScreen(
                     ) {
                         TelemetryRail(
                             telemetry = uiState.telemetry,
-                            modifier = Modifier.width(126.dp)
+                            modifier = Modifier.width(128.dp)
                         )
 
                         Box(
@@ -236,8 +242,8 @@ fun MeemoHudScreen(
 
                         VerticalTickStrip(
                             modifier = Modifier
-                                .width(8.dp)
-                                .height(210.dp)
+                                .width(7.dp)
+                                .height(220.dp)
                         )
                     }
                 } else {
@@ -253,7 +259,7 @@ fun MeemoHudScreen(
                             isActive = isLifecycleActive,
                             audioLevel = uiState.audioLevel,
                             modifier = Modifier.widthIn(
-                                max = if (!uiState.hasCompletedOnboarding) 230.dp else 300.dp
+                                max = if (!uiState.hasCompletedOnboarding) 230.dp else 290.dp
                             )
                         )
                     }
@@ -267,11 +273,11 @@ fun MeemoHudScreen(
                     }
                 }
 
-                // BOTTOM SECTION: Onboarding OR Live Caption/Transcript + Controls
+                // BOTTOM DOCK SECTION
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AnimatedVisibility(
                         visible = uiState.statusNotice != null,
@@ -286,7 +292,7 @@ fun MeemoHudScreen(
                                 .background(MeemoColors.BgSurface)
                                 .border(1.dp, MeemoColors.AmberAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                                 .clickable(onClick = onDismissNotice)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -311,121 +317,24 @@ fun MeemoHudScreen(
                             onSubmitName = onSubmitName
                         )
                     } else if (!uiState.isLoadingPrefs) {
-                        val cardShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(cardShape)
-                                .background(MeemoColors.BgSurface)
-                                .border(1.dp, MeemoColors.BgCardBorder, cardShape)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = when {
-                                    uiState.isSessionEnded -> "Session ended, ${uiState.preferredName}."
-                                    uiState.assistantState == AssistantState.LISTENING && uiState.liveTranscript.isNotBlank() ->
-                                        "\"${uiState.liveTranscript}\""
-                                    else -> "${uiState.greetingLine}."
-                                },
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                                textAlign = TextAlign.Center,
-                                color = if (uiState.assistantState == AssistantState.LISTENING) {
-                                    MeemoColors.SuccessTeal
-                                } else MeemoColors.IceWhite,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = if (uiState.lastAssistantReply.isNotBlank() && !uiState.isSessionEnded && uiState.assistantState != AssistantState.LISTENING) {
-                                    uiState.lastAssistantReply
+                        CommandDock(
+                            uiState = uiState,
+                            showChatActive = showChat,
+                            onMicClick = triggerMicWithPermission,
+                            onVoiceClick = {
+                                if (uiState.assistantState == AssistantState.SPEAKING) {
+                                    onStopSpeaking()
                                 } else {
-                                    uiState.assistantState.captionHint
-                                },
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 12.5.sp,
-                                lineHeight = 16.sp,
-                                textAlign = TextAlign.Center,
-                                color = MeemoColors.TextSecondary,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        // Primary action bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HudActionButton(
-                                label = if (uiState.assistantState == AssistantState.LISTENING) "Stop Mic" else "Listen",
-                                accentColor = if (uiState.assistantState == AssistantState.LISTENING) {
-                                    MeemoColors.SuccessTeal
-                                } else {
-                                    MeemoColors.CyanCore
-                                },
-                                isActive = uiState.assistantState == AssistantState.LISTENING,
-                                onClick = triggerMicWithPermission,
-                                modifier = Modifier.weight(1.1f)
-                            )
-                            HudActionButton(
-                                label = when {
-                                    uiState.assistantState == AssistantState.SPEAKING -> "Stop"
-                                    uiState.isMuted -> "Muted"
-                                    else -> "Voice"
-                                },
-                                accentColor = when {
-                                    uiState.assistantState == AssistantState.SPEAKING -> MeemoColors.DangerCoral
-                                    uiState.isMuted -> MeemoColors.MutedSlate
-                                    else -> MeemoColors.AmberAccent
-                                },
-                                isActive = !uiState.isMuted || uiState.assistantState == AssistantState.SPEAKING,
-                                onClick = {
-                                    if (uiState.assistantState == AssistantState.SPEAKING) {
-                                        onStopSpeaking()
-                                    } else {
-                                        onMuteTapped()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            HudActionButton(
-                                label = "Chat",
-                                accentColor = MeemoColors.CyanElectric,
-                                isActive = showChat,
-                                onClick = { showChat = true },
-                                modifier = Modifier.weight(0.9f)
-                            )
-                        }
-
-                        // Secondary session control bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HudActionButton(
-                                label = if (uiState.assistantState == AssistantState.PAUSED) "Resume" else "Pause",
-                                accentColor = MeemoColors.CyanElectric,
-                                onClick = onPauseOrResumeTapped,
-                                modifier = Modifier.weight(1f)
-                            )
-                            HudActionButton(
-                                label = "Minimize",
-                                accentColor = MeemoColors.MutedSlate,
-                                onClick = onMinimizeTapped,
-                                modifier = Modifier.weight(1f)
-                            )
-                            HudActionButton(
-                                label = "End",
-                                accentColor = MeemoColors.DangerCoral,
-                                onClick = onEndSessionTapped,
-                                modifier = Modifier.weight(0.9f)
-                            )
-                        }
+                                    onMuteTapped()
+                                }
+                            },
+                            onChatClick = { showChat = true },
+                            onToggleContinuous = onToggleContinuous,
+                            onPauseOrResumeClick = onPauseOrResumeTapped,
+                            onMinimizeClick = onMinimizeTapped,
+                            onEndClick = onEndSessionTapped
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(2.dp))
                 }
             }
         }
@@ -440,7 +349,7 @@ fun MeemoHudScreen(
             title = { Text("Enable Microphone Access?") },
             text = {
                 Text(
-                    "MEEMO only listens when you tap Listen. No background or hidden recording occurs. If you decline, you can still type and chat anytime."
+                    "MEEMO listens only during an active session you start with the Mic button. In Auto-Listen mode, it keeps listening while the app stays open and stops immediately when you tap Mic, Pause, End, or leave the app."
                 )
             },
             confirmButton = {
@@ -482,7 +391,11 @@ fun MeemoHudScreen(
                 onClearName()
                 showSettings = false
             },
+            onToggleContinuous = onSetContinuous,
+            onToggleMuteBeep = onSetMuteBeep,
             onToggleReducedMotion = onToggleReducedMotion,
+            onSaveAiConfig = onSaveAiConfig,
+            onClearAiKey = onClearAiKey,
             onSelectVoice = onSelectVoice,
             onRateChanged = onRateChanged,
             onPitchChanged = onPitchChanged,

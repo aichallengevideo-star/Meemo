@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.meemo.app.ai.AiConfig
+import com.meemo.app.ai.AiMode
+import com.meemo.app.ai.AiProviderPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -20,12 +23,14 @@ data class PersistedSettings(
     val isMuted: Boolean = false,
     val ttsVoiceName: String = "",
     val ttsRate: Float = 0.98f,
-    val ttsPitch: Float = 1.10f
+    val ttsPitch: Float = 1.10f,
+    val continuousListening: Boolean = true,
+    val muteMicBeep: Boolean = true,
+    val aiConfig: AiConfig = AiConfig()
 )
 
 /**
- * Local-only settings repository backed by Jetpack DataStore.
- * Stores user-approved preferences with no cloud upload.
+ * Local-only settings repository backed by Jetpack DataStore + Android Keystore AES-GCM for API keys.
  */
 class SettingsRepository(private val context: Context) {
 
@@ -37,9 +42,27 @@ class SettingsRepository(private val context: Context) {
         val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         val TTS_RATE = floatPreferencesKey("tts_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
+        val MUTE_MIC_BEEP = booleanPreferencesKey("mute_mic_beep")
+        val AI_MODE = stringPreferencesKey("ai_mode")
+        val AI_PRESET = stringPreferencesKey("ai_preset")
+        val AI_BASE_URL = stringPreferencesKey("ai_base_url")
+        val AI_MODEL = stringPreferencesKey("ai_model")
+        val AI_API_KEY_ENC = stringPreferencesKey("ai_api_key_enc")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.meemoDataStore.data.map { prefs ->
+        val mode = prefs[Keys.AI_MODE]?.let { raw ->
+            AiMode.entries.firstOrNull { it.name == raw }
+        } ?: AiMode.HYBRID
+        val preset = prefs[Keys.AI_PRESET]?.let { raw ->
+            AiProviderPreset.entries.firstOrNull { it.name == raw }
+        } ?: AiProviderPreset.GROQ
+        val baseUrl = prefs[Keys.AI_BASE_URL] ?: preset.defaultBaseUrl
+        val model = prefs[Keys.AI_MODEL] ?: preset.defaultModel
+        val encKey = prefs[Keys.AI_API_KEY_ENC].orEmpty()
+        val apiKey = if (encKey.isNotEmpty()) SecureKeyStore.decrypt(encKey) else ""
+
         PersistedSettings(
             preferredName = prefs[Keys.PREFERRED_NAME].orEmpty(),
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
@@ -47,7 +70,16 @@ class SettingsRepository(private val context: Context) {
             isMuted = prefs[Keys.MUTED] ?: false,
             ttsVoiceName = prefs[Keys.TTS_VOICE_NAME].orEmpty(),
             ttsRate = (prefs[Keys.TTS_RATE] ?: 0.98f).coerceIn(0.6f, 1.6f),
-            ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.10f).coerceIn(0.6f, 1.6f)
+            ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.10f).coerceIn(0.6f, 1.6f),
+            continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
+            muteMicBeep = prefs[Keys.MUTE_MIC_BEEP] ?: true,
+            aiConfig = AiConfig(
+                mode = mode,
+                preset = preset,
+                baseUrl = baseUrl,
+                model = model,
+                apiKey = apiKey
+            )
         )
     }
 
@@ -67,32 +99,49 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setReducedMotion(enabled: Boolean) {
-        context.meemoDataStore.edit { prefs ->
-            prefs[Keys.REDUCED_MOTION] = enabled
-        }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.REDUCED_MOTION] = enabled }
     }
 
     suspend fun setMuted(muted: Boolean) {
-        context.meemoDataStore.edit { prefs ->
-            prefs[Keys.MUTED] = muted
-        }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.MUTED] = muted }
     }
 
     suspend fun setTtsVoice(voiceName: String) {
-        context.meemoDataStore.edit { prefs ->
-            prefs[Keys.TTS_VOICE_NAME] = voiceName
-        }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_VOICE_NAME] = voiceName }
     }
 
     suspend fun setTtsRate(rate: Float) {
-        context.meemoDataStore.edit { prefs ->
-            prefs[Keys.TTS_RATE] = rate.coerceIn(0.6f, 1.6f)
-        }
+        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_RATE] = rate.coerceIn(0.6f, 1.6f) }
     }
 
     suspend fun setTtsPitch(pitch: Float) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.TTS_PITCH] = pitch.coerceIn(0.6f, 1.6f) }
+    }
+
+    suspend fun setContinuousListening(enabled: Boolean) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.CONTINUOUS_LISTENING] = enabled }
+    }
+
+    suspend fun setMuteMicBeep(enabled: Boolean) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.MUTE_MIC_BEEP] = enabled }
+    }
+
+    suspend fun saveAiConfig(config: AiConfig) {
+        val encrypted = if (config.apiKey.isNotBlank()) SecureKeyStore.encrypt(config.apiKey.trim()) else ""
         context.meemoDataStore.edit { prefs ->
-            prefs[Keys.TTS_PITCH] = pitch.coerceIn(0.6f, 1.6f)
+            prefs[Keys.AI_MODE] = config.mode.name
+            prefs[Keys.AI_PRESET] = config.preset.name
+            prefs[Keys.AI_BASE_URL] = config.baseUrl.trim()
+            prefs[Keys.AI_MODEL] = config.model.trim()
+            if (encrypted.isNotEmpty()) {
+                prefs[Keys.AI_API_KEY_ENC] = encrypted
+            } else {
+                prefs.remove(Keys.AI_API_KEY_ENC)
+            }
         }
+    }
+
+    suspend fun clearAiApiKey() {
+        context.meemoDataStore.edit { prefs -> prefs.remove(Keys.AI_API_KEY_ENC) }
     }
 }

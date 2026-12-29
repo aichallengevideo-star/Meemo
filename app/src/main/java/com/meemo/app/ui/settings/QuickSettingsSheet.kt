@@ -35,7 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.meemo.app.ai.AiConfig
+import com.meemo.app.ai.AiMode
+import com.meemo.app.ai.AiProviderPreset
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.HudUiState
 import com.meemo.app.ui.hud.HudActionButton
@@ -43,12 +47,13 @@ import com.meemo.app.ui.theme.MeemoColors
 import java.util.Locale
 
 /**
- * Phase 2 Setup & Diagnostics sheet:
- * - Edit or clear locally saved preferred name
- * - Voice engine selection, speech rate & pitch tuning + Test Voice button
- * - Reduced motion / low-power animations
- * - Orb animation state previewer
- * - Truthful module status across PRD Phases 1–6
+ * Phase 3 Setup & Diagnostics sheet:
+ * - Personalization (preferred name)
+ * - Continuous Auto-Listen & Silent Mic Beep controls
+ * - Hybrid AI Brain configuration (encrypted Keystore storage, zero hardcoded secrets)
+ * - Voice engine selection, rate, pitch & Test Voice
+ * - Reduced motion toggle & Orb previewer
+ * - Truthful module status matrix
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -57,7 +62,11 @@ fun QuickSettingsSheet(
     onDismiss: () -> Unit,
     onSaveName: (String) -> Unit,
     onClearName: () -> Unit,
+    onToggleContinuous: (Boolean) -> Unit,
+    onToggleMuteBeep: (Boolean) -> Unit,
     onToggleReducedMotion: (Boolean) -> Unit,
+    onSaveAiConfig: (AiConfig) -> Unit,
+    onClearAiKey: () -> Unit,
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
     onPitchChanged: (Float) -> Unit,
@@ -66,6 +75,12 @@ fun QuickSettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editedName by remember(uiState.preferredName) { mutableStateOf(uiState.preferredName) }
+
+    var aiMode by remember(uiState.aiConfig.mode) { mutableStateOf(uiState.aiConfig.mode) }
+    var aiPreset by remember(uiState.aiConfig.preset) { mutableStateOf(uiState.aiConfig.preset) }
+    var aiBaseUrl by remember(uiState.aiConfig.baseUrl) { mutableStateOf(uiState.aiConfig.baseUrl) }
+    var aiModel by remember(uiState.aiConfig.model) { mutableStateOf(uiState.aiConfig.model) }
+    var aiApiKey by remember(uiState.aiConfig.apiKey) { mutableStateOf(uiState.aiConfig.apiKey) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -79,15 +94,15 @@ fun QuickSettingsSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "MEEMO SETUP & DIAGNOSTICS",
+                text = "MEEMO SETUP & AI BRAIN",
                 style = MaterialTheme.typography.titleLarge,
                 color = MeemoColors.CyanCore
             )
 
-            // Preferred Name section
+            // Preferred Name
             Text("PERSONALIZATION (LOCAL ONLY)", style = MaterialTheme.typography.labelMedium)
             OutlinedTextField(
                 value = editedName,
@@ -95,13 +110,7 @@ fun QuickSettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Preferred name") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MeemoColors.CyanCore,
-                    unfocusedBorderColor = MeemoColors.MutedSlate,
-                    focusedTextColor = MeemoColors.IceWhite,
-                    unfocusedTextColor = MeemoColors.IceWhite,
-                    cursorColor = MeemoColors.CyanCore
-                )
+                colors = meemoFieldColors()
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -121,19 +130,140 @@ fun QuickSettingsSheet(
                         editedName = ""
                         onClearName()
                     },
-                    modifier = Modifier.weight(0.6f)
+                    modifier = Modifier.weight(0.55f)
                 )
             }
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
-            // Voice Output Tuning (Phase 2)
-            Text(
-                text = if (uiState.isTtsReady) "VOICE ENGINE (LIVE)" else "VOICE ENGINE (INITIALIZING / UNAVAILABLE)",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (uiState.isTtsReady) MeemoColors.AmberSoft else MeemoColors.DangerCoral
+            // Listening Behavior Switches
+            Text("LISTENING BEHAVIOR", style = MaterialTheme.typography.labelMedium)
+            SettingSwitchRow(
+                title = "Auto-Listen (Continuous Mode)",
+                subtitle = "Automatically keeps listening after MEEMO finishes speaking.",
+                checked = uiState.continuousListeningEnabled,
+                onCheckedChange = onToggleContinuous
+            )
+            SettingSwitchRow(
+                title = "Mute Mic Start Beep",
+                subtitle = "Silences Android's beep briefly when starting SpeechRecognizer.",
+                checked = uiState.muteMicBeep,
+                onCheckedChange = onToggleMuteBeep
             )
 
+            HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
+
+            // PHASE 3: Hybrid AI Brain
+            Text("AI BRAIN (PHASE 3 • HYBRID ROUTER)", style = MaterialTheme.typography.labelMedium, color = MeemoColors.AmberSoft)
+            Text(
+                text = "Keys are encrypted locally with Android Keystore (AES-256-GCM). Free cloud tiers have provider rate limits; hardware queries stay instant & local.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiMode.entries.forEach { mode ->
+                    PillChoice(
+                        label = mode.label,
+                        selected = aiMode == mode,
+                        accent = MeemoColors.CyanCore,
+                        onClick = { aiMode = mode }
+                    )
+                }
+            }
+
+            if (aiMode != AiMode.LOCAL_ONLY) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiProviderPreset.entries.forEach { preset ->
+                        PillChoice(
+                            label = preset.label,
+                            selected = aiPreset == preset,
+                            accent = MeemoColors.AmberAccent,
+                            onClick = {
+                                aiPreset = preset
+                                aiBaseUrl = preset.defaultBaseUrl
+                                aiModel = preset.defaultModel
+                            }
+                        )
+                    }
+                }
+                Text(
+                    text = aiPreset.hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MeemoColors.AmberSoft
+                )
+                OutlinedTextField(
+                    value = aiBaseUrl,
+                    onValueChange = { aiBaseUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("API Base URL") },
+                    colors = meemoFieldColors()
+                )
+                OutlinedTextField(
+                    value = aiModel,
+                    onValueChange = { aiModel = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Model ID") },
+                    colors = meemoFieldColors()
+                )
+                OutlinedTextField(
+                    value = aiApiKey,
+                    onValueChange = { aiApiKey = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("API Key (optional for local proxy)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = meemoFieldColors()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HudActionButton(
+                    label = "Save AI Config",
+                    accentColor = MeemoColors.AmberAccent,
+                    isActive = true,
+                    onClick = {
+                        onSaveAiConfig(
+                            AiConfig(
+                                mode = aiMode,
+                                preset = aiPreset,
+                                baseUrl = aiBaseUrl,
+                                model = aiModel,
+                                apiKey = aiApiKey
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                HudActionButton(
+                    label = "Clear Key",
+                    accentColor = MeemoColors.DangerCoral,
+                    onClick = {
+                        aiApiKey = ""
+                        onClearAiKey()
+                    },
+                    modifier = Modifier.weight(0.55f)
+                )
+            }
+
+            HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
+
+            // Voice Output Tuning
+            Text(
+                text = if (uiState.isTtsReady) "VOICE ENGINE (LIVE)" else "VOICE ENGINE (INITIALIZING)",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (uiState.isTtsReady) MeemoColors.SuccessTeal else MeemoColors.DangerCoral
+            )
             Text(
                 text = "Speech Rate: ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsRate)}x",
                 style = MaterialTheme.typography.bodyMedium
@@ -147,7 +277,6 @@ fun QuickSettingsSheet(
                     activeTrackColor = MeemoColors.CyanCore
                 )
             )
-
             Text(
                 text = "Pitch (Warm/Robotic Tune): ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsPitch)}",
                 style = MaterialTheme.typography.bodyMedium
@@ -163,29 +292,16 @@ fun QuickSettingsSheet(
             )
 
             if (uiState.availableVoices.isNotEmpty()) {
-                Text("Select Voice (${uiState.availableVoices.size} detected):", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     uiState.availableVoices.take(8).forEach { voice ->
-                        val selected = voice.name == uiState.ttsVoiceName
-                        Text(
-                            text = voice.displayLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MeemoColors.BgVoid else MeemoColors.IceWhite,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (selected) MeemoColors.CyanCore else MeemoColors.BgDeepNavy
-                                )
-                                .border(
-                                    1.dp,
-                                    if (selected) MeemoColors.CyanCore else MeemoColors.MutedSlate,
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .clickable { onSelectVoice(voice.name) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        PillChoice(
+                            label = voice.displayLabel,
+                            selected = voice.name == uiState.ttsVoiceName,
+                            accent = MeemoColors.CyanCore,
+                            onClick = { onSelectVoice(voice.name) }
                         )
                     }
                 }
@@ -193,7 +309,7 @@ fun QuickSettingsSheet(
 
             HudActionButton(
                 label = "Test MEEMO Voice",
-                accentColor = MeemoColors.AmberAccent,
+                accentColor = MeemoColors.CyanElectric,
                 isActive = uiState.isTtsReady,
                 onClick = onTestVoice,
                 modifier = Modifier.fillMaxWidth()
@@ -201,33 +317,16 @@ fun QuickSettingsSheet(
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
-            // Motion / Power safeguard
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Reduced Motion / Low Power", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Pauses continuous orb rotation to save battery.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                Switch(
-                    checked = uiState.isReducedMotion,
-                    onCheckedChange = onToggleReducedMotion,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MeemoColors.BgVoid,
-                        checkedTrackColor = MeemoColors.CyanCore,
-                        uncheckedBorderColor = MeemoColors.MutedSlate
-                    )
-                )
-            }
+            SettingSwitchRow(
+                title = "Reduced Motion / Low Power",
+                subtitle = "Pauses continuous orb rotation to save battery.",
+                checked = uiState.isReducedMotion,
+                onCheckedChange = onToggleReducedMotion
+            )
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
-            // Orb animation previewer
+            // Orb state preview
             Text("ORB STATE PREVIEW", style = MaterialTheme.typography.labelMedium)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -258,7 +357,6 @@ fun QuickSettingsSheet(
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
-            // Truthful module status matrix (per PRD §17 item 20)
             Text("MODULE STATUS (PRD PHASES)", style = MaterialTheme.typography.labelMedium)
             Column(
                 modifier = Modifier
@@ -269,18 +367,74 @@ fun QuickSettingsSheet(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ModuleStatusRow("HUD, Orb & Live Telemetry", "LIVE (Phase 1+)", MeemoColors.SuccessTeal)
-                ModuleStatusRow("Voice STT / TTS & Chat", "LIVE (Phase 2)", MeemoColors.SuccessTeal)
-                ModuleStatusRow("Hybrid AI Router", "PENDING (Phase 3)", MeemoColors.AmberSoft)
+                ModuleStatusRow("HUD, Orb & Telemetry Cards", "LIVE (Phase 1+)", MeemoColors.SuccessTeal)
+                ModuleStatusRow("Continuous Voice & Chat", "LIVE (Phase 2+)", MeemoColors.SuccessTeal)
+                ModuleStatusRow("Hybrid AI Router + Keystore", "LIVE (Phase 3)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Memory Manager (Room)", "PENDING (Phase 4)", MeemoColors.AmberSoft)
                 ModuleStatusRow("Floating Sphere Overlay", "PENDING (Phase 5)", MeemoColors.AmberSoft)
                 ModuleStatusRow("Hey Meemo Wake Word", "PENDING (Phase 6)", MeemoColors.AmberSoft)
             }
-
             Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MeemoColors.BgVoid,
+                checkedTrackColor = MeemoColors.CyanCore,
+                uncheckedBorderColor = MeemoColors.MutedSlate
+            )
+        )
+    }
+}
+
+@Composable
+private fun PillChoice(
+    label: String,
+    selected: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (selected) MeemoColors.BgVoid else MeemoColors.IceWhite,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) accent else MeemoColors.BgDeepNavy)
+            .border(1.dp, if (selected) accent else MeemoColors.MutedSlate, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun meemoFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MeemoColors.CyanCore,
+    unfocusedBorderColor = MeemoColors.MutedSlate,
+    focusedTextColor = MeemoColors.IceWhite,
+    unfocusedTextColor = MeemoColors.IceWhite,
+    cursorColor = MeemoColors.CyanCore
+)
 
 @Composable
 private fun ModuleStatusRow(title: String, status: String, color: androidx.compose.ui.graphics.Color) {

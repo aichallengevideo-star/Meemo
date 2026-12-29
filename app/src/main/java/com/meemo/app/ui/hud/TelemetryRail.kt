@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,15 +39,15 @@ import com.meemo.app.ui.theme.MeemoColors
 import java.util.Locale
 
 /**
- * Left vertical sci-fi System Diagnostics rail inspired by the Iron Man desktop HUD reference.
- * Displays 100% REAL Android hardware telemetry: RAM, ROM, CPU/Processor, Battery/Temp, Net, Uptime.
+ * Modular left-side sci-fi System Diagnostics stack.
+ * Each hardware metric (RAM, ROM, CPU, Battery/Temp, Net/Uptime) renders inside its own
+ * independent chamfered HUD card with luminous borders & live graphs (100% real Android APIs).
  */
 @Composable
 fun TelemetryRail(
     telemetry: DeviceTelemetry,
     modifier: Modifier = Modifier
 ) {
-    val railShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp)
     val batteryColor = when {
         telemetry.batteryCharging -> MeemoColors.SuccessTeal
         telemetry.batteryPercent <= 15 -> MeemoColors.DangerCoral
@@ -66,233 +66,260 @@ fun TelemetryRail(
     }
 
     Column(
-        modifier = modifier
-            .clip(railShape)
-            .background(MeemoColors.BgSurface)
-            .border(1.dp, MeemoColors.CyanCore.copy(alpha = 0.42f), railShape)
-            .padding(horizontal = 9.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Header strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "SYS DIAG",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 8.5.sp,
-                letterSpacing = 1.2.sp,
-                color = MeemoColors.CyanCore
-            )
-            Text(
-                text = "LIVE",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 7.5.sp,
-                letterSpacing = 0.8.sp,
-                color = MeemoColors.SuccessTeal
-            )
-        }
-
-        HorizontalDivider(color = MeemoColors.CyanCore.copy(alpha = 0.22f), thickness = 0.8.dp)
-
-        // 1. RAM Ring + Readout + Sparkline Graph
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            MiniArcMeter(
-                fraction = telemetry.ramFraction,
-                label = "${telemetry.ramPercent}%",
-                color = ramColor
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Column {
-                Text(
-                    text = "RAM",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
+        // CARD 1: RAM (Arc Ring + Sparkline Graph)
+        SciFiModuleCard(accent = ramColor) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MiniArcMeter(
+                    fraction = telemetry.ramFraction,
+                    label = "${telemetry.ramPercent}%",
                     color = ramColor
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Column {
+                    Text(
+                        text = "RAM",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.sp,
+                        color = ramColor
+                    )
+                    Text(
+                        text = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)}G",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 7.8.sp,
+                        color = MeemoColors.IceWhite,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            SciFiSparkline(
+                samples = telemetry.ramHistory,
+                lineColor = ramColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(19.dp)
+            )
+        }
+
+        // CARD 2: ROM / Storage (Segmented Bar)
+        SciFiModuleCard(accent = romColor) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)}G",
+                    text = "ROM",
                     fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.8.sp,
+                    letterSpacing = 1.sp,
+                    color = romColor
+                )
+                Text(
+                    text = "${telemetry.romPercent}%",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 8.5.sp,
+                    color = MeemoColors.IceWhite
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            SegmentedBarMeter(
+                fraction = telemetry.romFraction,
+                segments = 10,
+                activeColor = romColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "${TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)} / ${TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)} GB",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 7.4.sp,
+                color = MeemoColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // CARD 3: CPU / Processor (Waveform Bar Graph + SoC/Cores/MHz)
+        SciFiModuleCard(accent = MeemoColors.AmberAccent) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "CPU • ${telemetry.cpuSourceLabel}",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 8.sp,
-                    color = MeemoColors.IceWhite,
-                    maxLines = 1
+                    color = MeemoColors.AmberSoft
+                )
+                Text(
+                    text = "${telemetry.cpuPercent}%",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 8.5.sp,
+                    color = MeemoColors.IceWhite
                 )
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            CpuWaveformBars(
+                samples = telemetry.cpuHistory,
+                barColor = MeemoColors.AmberAccent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(21.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = buildString {
+                    append(telemetry.processorLabel)
+                    append(" • ")
+                    append(telemetry.cpuCores)
+                    append("C")
+                    telemetry.cpuFreqMhz?.let { append(" @${it}M") }
+                },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 7.sp,
+                color = MeemoColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        SciFiSparkline(
-            samples = telemetry.ramHistory,
-            lineColor = ramColor,
+
+        // CARD 4: Battery & Thermal
+        SciFiModuleCard(accent = batteryColor) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (telemetry.batteryCharging) "PWR ⚡" else "BAT",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.2.sp,
+                    color = batteryColor
+                )
+                Text(
+                    text = "${telemetry.batteryPercent}%",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.8.sp,
+                    color = batteryColor
+                )
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            SegmentedBarMeter(
+                fraction = (telemetry.batteryPercent / 100f).coerceIn(0f, 1f),
+                segments = 8,
+                activeColor = batteryColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.5.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "TEMP ${String.format(Locale.ENGLISH, "%.1f", telemetry.batteryTempC)}°C",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 7.2.sp,
+                color = MeemoColors.TextSecondary
+            )
+        }
+
+        // CARD 5: Network & Uptime split card
+        SciFiModuleCard(
+            accent = if (telemetry.networkLabel == "OFFLINE") MeemoColors.DangerCoral else MeemoColors.SuccessTeal
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "NET",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 6.6.sp,
+                        color = MeemoColors.TextSecondary
+                    )
+                    Text(
+                        text = telemetry.networkLabel,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp,
+                        color = if (telemetry.networkLabel == "OFFLINE") MeemoColors.DangerCoral else MeemoColors.SuccessTeal
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(MeemoColors.MutedSlate.copy(alpha = 0.35f))
+                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "UPTIME",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 6.6.sp,
+                        color = MeemoColors.TextSecondary
+                    )
+                    Text(
+                        text = TelemetryFormatter.formatUptime(telemetry.uptimeMs),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.sp,
+                        color = MeemoColors.CyanCore
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SciFiModuleCard(
+    accent: Color,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = CutCornerShape(topStart = 9.dp, bottomEnd = 9.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(MeemoColors.BgSurface, MeemoColors.BgDeepNavy.copy(alpha = 0.88f))
+                )
+            )
+            .border(1.dp, accent.copy(alpha = 0.48f), shape)
+    ) {
+        // Subtle glowing left accent strip
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .width(2.dp)
                 .height(22.dp)
+                .align(Alignment.CenterStart)
+                .background(accent.copy(alpha = 0.85f))
         )
-
-        HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.28f), thickness = 0.7.dp)
-
-        // 2. ROM / Storage Segmented Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "ROM",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
-                color = romColor
-            )
-            Text(
-                text = "${telemetry.romPercent}%",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 8.5.sp,
-                color = MeemoColors.IceWhite
-            )
-        }
-        SegmentedBarMeter(
-            fraction = telemetry.romFraction,
-            segments = 10,
-            activeColor = romColor,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(9.dp)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            content = content
         )
-        Text(
-            text = "${TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)} / ${TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)} GB",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 7.8.sp,
-            color = MeemoColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.28f), thickness = 0.7.dp)
-
-        // 3. CPU / Processor Waveform Bar Graph
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "CPU ${telemetry.cpuSourceLabel}",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 8.2.sp,
-                color = MeemoColors.AmberSoft
-            )
-            Text(
-                text = "${telemetry.cpuPercent}%",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 8.5.sp,
-                color = MeemoColors.IceWhite
-            )
-        }
-        CpuWaveformBars(
-            samples = telemetry.cpuHistory,
-            barColor = MeemoColors.AmberAccent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-        )
-        Text(
-            text = buildString {
-                append(telemetry.processorLabel)
-                append(" • ")
-                append(telemetry.cpuCores)
-                append("C")
-                telemetry.cpuFreqMhz?.let { append(" @${it}M") }
-            },
-            fontFamily = FontFamily.Monospace,
-            fontSize = 7.2.sp,
-            color = MeemoColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.28f), thickness = 0.7.dp)
-
-        // 4. Battery & Thermal Readout
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (telemetry.batteryCharging) "PWR ⚡" else "BAT",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 8.2.sp,
-                color = batteryColor
-            )
-            Text(
-                text = "${telemetry.batteryPercent}%",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 8.5.sp,
-                color = batteryColor
-            )
-        }
-        SegmentedBarMeter(
-            fraction = (telemetry.batteryPercent / 100f).coerceIn(0f, 1f),
-            segments = 8,
-            activeColor = batteryColor,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-        )
-        Text(
-            text = "TEMP ${String.format(Locale.ENGLISH, "%.1f", telemetry.batteryTempC)}°C",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 7.5.sp,
-            color = MeemoColors.TextSecondary
-        )
-
-        HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.28f), thickness = 0.7.dp)
-
-        // 5. Network & Uptime compact footer
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "NET",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 6.8.sp,
-                    color = MeemoColors.TextSecondary
-                )
-                Text(
-                    text = telemetry.networkLabel,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 7.8.sp,
-                    color = if (telemetry.networkLabel == "OFFLINE") MeemoColors.DangerCoral else MeemoColors.SuccessTeal
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "UP",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 6.8.sp,
-                    color = MeemoColors.TextSecondary
-                )
-                Text(
-                    text = TelemetryFormatter.formatUptime(telemetry.uptimeMs),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 7.8.sp,
-                    color = MeemoColors.CyanCore
-                )
-            }
-        }
     }
 }
 
@@ -303,11 +330,11 @@ private fun MiniArcMeter(
     color: Color
 ) {
     Box(
-        modifier = Modifier.size(38.dp),
+        modifier = Modifier.size(34.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val stroke = 3.dp.toPx()
+            val stroke = 2.8.dp.toPx()
             drawCircle(color = color.copy(alpha = 0.16f), style = Stroke(width = stroke))
             drawArc(
                 color = color,
@@ -326,7 +353,7 @@ private fun MiniArcMeter(
             text = label,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
+            fontSize = 7.5.sp,
             color = MeemoColors.IceWhite,
             maxLines = 1
         )
@@ -340,7 +367,6 @@ private fun SciFiSparkline(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        // Subtle baseline grid
         drawLine(
             color = lineColor.copy(alpha = 0.16f),
             start = Offset(0f, size.height * 0.5f),
@@ -348,8 +374,8 @@ private fun SciFiSparkline(
             strokeWidth = 0.8f
         )
         drawRect(
-            color = lineColor.copy(alpha = 0.14f),
-            style = Stroke(width = 0.9f)
+            color = lineColor.copy(alpha = 0.16f),
+            style = Stroke(width = 0.8f)
         )
 
         if (samples.isEmpty()) return@Canvas
@@ -376,7 +402,7 @@ private fun SciFiSparkline(
         drawPath(
             path = fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.32f), Color.Transparent)
+                colors = listOf(lineColor.copy(alpha = 0.34f), Color.Transparent)
             )
         )
         drawPath(
@@ -385,9 +411,8 @@ private fun SciFiSparkline(
             style = Stroke(width = 1.6f, cap = StrokeCap.Round)
         )
 
-        // Glowing latest sample point
         val lastY = size.height - (padded.last().coerceIn(0.05f, 1f) * (size.height - 3f)) - 1.5f
-        drawCircle(color = MeemoColors.IceWhite, radius = 2.4f, center = Offset(size.width - 1.5f, lastY))
+        drawCircle(color = MeemoColors.IceWhite, radius = 2.2f, center = Offset(size.width - 1.5f, lastY))
     }
 }
 
@@ -425,25 +450,25 @@ private fun CpuWaveformBars(
 ) {
     Canvas(modifier = modifier) {
         drawRect(
-            color = barColor.copy(alpha = 0.14f),
-            style = Stroke(width = 0.9f)
+            color = barColor.copy(alpha = 0.16f),
+            style = Stroke(width = 0.8f)
         )
         val count = 16
-        val gap = 1.8.dp.toPx()
+        val gap = 1.6.dp.toPx()
         val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.5f)
         val padded = if (samples.size >= count) {
             samples.takeLast(count)
         } else {
-            List(count - samples.size) { 0.06f } + samples
+            List(count - samples.size) { 0.08f } + samples
         }
 
         padded.forEachIndexed { idx, value ->
             val v = value.coerceIn(0.08f, 1f)
-            val h = v * (size.height - 4f)
+            val h = v * (size.height - 3.5f)
             val x = idx * (barW + gap)
-            val y = size.height - h - 2f
+            val y = size.height - h - 1.5f
             drawRect(
-                color = if (idx == count - 1) MeemoColors.AmberSoft else barColor.copy(alpha = 0.72f),
+                color = if (idx == count - 1) MeemoColors.AmberSoft else barColor.copy(alpha = 0.78f),
                 topLeft = Offset(x, y),
                 size = Size(barW, h)
             )

@@ -3,8 +3,9 @@
 
     <!-- Phase 2: Microphone permission requested ONLY in context when user taps Listen. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Non-dangerous permission used to read live Wi-Fi / Cellular network state for HUD telemetry. -->
+    <!-- Phase 2/3: Network status + HTTPS Cloud AI provider calls. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Required on Android 11–16 so SpeechRecognizer and TextToSpeech can discover system engines. -->
     <queries>
@@ -17,13 +18,14 @@
     </queries>
 
     <!-- SYSTEM_ALERT_WINDOW, POST_NOTIFICATIONS, and FOREGROUND_SERVICE_MICROPHONE
-         are intentionally deferred to Phases 5 and 6 with their opt-in flows. -->
+         are deferred to Phases 5 and 6 with their explicit opt-in flows. -->
 
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.MEEMO">
         <activity

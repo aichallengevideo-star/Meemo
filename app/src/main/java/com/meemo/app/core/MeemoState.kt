@@ -1,16 +1,18 @@
 package com.meemo.app.core
 
+import com.meemo.app.ai.AiConfig
+
 /**
  * High-level visual and session states of the MEEMO companion.
  * Each state maps deterministically to orb color balance, rotation speed, and status badge.
  */
 enum class AssistantState(val badgeLabel: String, val captionHint: String) {
     BOOT("BOOTING", "Initializing MEEMO diagnostics..."),
-    IDLE("STANDBY", "Ready when you are."),
-    LISTENING("LISTENING", "Listening... speak now."),
-    THINKING("THINKING", "Processing locally (Phase 2)..."),
-    SPEAKING("SPEAKING", "Speaking... tap Voice or End to stop."),
-    PAUSED("PAUSED", "Session paused. Tap Resume or Listen anytime."),
+    IDLE("STANDBY", "Tap Listen for hands-free conversation or open Chat."),
+    LISTENING("LISTENING", "Listening continuously — speak naturally."),
+    THINKING("THINKING", "Routing response..."),
+    SPEAKING("SPEAKING", "Speaking — tap Stop or Pause anytime."),
+    PAUSED("PAUSED", "Paused. Microphone & voice released."),
     OFFLINE("OFFLINE", "Offline fallback active. Local diagnostics ready.")
 }
 
@@ -28,11 +30,12 @@ data class HudUiState(
     val dayOfWeekLabel: String = "WED",
     val statusNotice: String? = null,
     val nameValidationError: String? = null,
-    // Phase 2: Real device hardware telemetry
+    // Hardware telemetry
     val telemetry: DeviceTelemetry = DeviceTelemetry(),
-    // Phase 2: Voice & Text experience
+    // Voice & Continuous Conversation
     val liveTranscript: String = "",
     val lastAssistantReply: String = "",
+    val lastReplySourceBadge: String = "LOCAL • DIAG",
     val audioLevel: Float = 0f,
     val isSpeechAvailable: Boolean = true,
     val isTtsReady: Boolean = false,
@@ -40,6 +43,11 @@ data class HudUiState(
     val ttsRate: Float = 0.98f,
     val ttsPitch: Float = 1.10f,
     val availableVoices: List<VoiceOption> = emptyList(),
+    val continuousListeningEnabled: Boolean = true,
+    val isContinuousSessionActive: Boolean = false,
+    val muteMicBeep: Boolean = true,
+    // Chat & Hybrid AI (Phase 3)
+    val aiConfig: AiConfig = AiConfig(),
     val chatMessages: List<ChatMessage> = emptyList(),
     val isSendingMessage: Boolean = false,
     val showMicPermissionRationale: Boolean = false
