@@ -1,6 +1,7 @@
 package com.meemo.app.core
 
 import com.meemo.app.ai.AiConfig
+import com.meemo.app.ui.hud.ApiKeyDialogState
 
 /**
  * High-level visual and session states of the MEEMO companion.
@@ -53,7 +54,8 @@ data class HudUiState(
     val aiConfig: AiConfig = AiConfig(),
     val chatMessages: List<ChatMessage> = emptyList(),
     val isSendingMessage: Boolean = false,
-    val showMicPermissionRationale: Boolean = false
+    val showMicPermissionRationale: Boolean = false,
+    val apiKeyDialog: ApiKeyDialogState? = null
 ) {
     val greetingLine: String
         get() = if (preferredName.isNotBlank()) {

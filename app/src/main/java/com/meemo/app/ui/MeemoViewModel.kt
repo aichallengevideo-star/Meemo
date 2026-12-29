@@ -5,16 +5,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.meemo.app.ai.AiConfig
 import com.meemo.app.ai.AiMessage
+import com.meemo.app.ai.AiMode
+import com.meemo.app.ai.AiProviderPreset
 import com.meemo.app.ai.AiResult
 import com.meemo.app.ai.AiRouter
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.ChatMessage
 import com.meemo.app.core.ChatSender
 import com.meemo.app.core.CloudTtsConfig
+import com.meemo.app.core.CloudTtsProvider
 import com.meemo.app.core.DeviceTelemetryMonitor
 import com.meemo.app.core.HudUiState
 import com.meemo.app.core.VoiceMood
 import com.meemo.app.data.SettingsRepository
+import com.meemo.app.ui.hud.ApiKeyDialogState
+import com.meemo.app.ui.hud.QuickKeyProvider
 import com.meemo.app.voice.VoiceInputManager
 import com.meemo.app.voice.VoiceOutputManager
 import kotlinx.coroutines.Job
@@ -419,9 +424,147 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testVoice() {
         val name = _uiState.value.preferredName.ifBlank { "friend" }
-        val moodLine = _uiState.value.voiceMood.sampleLine.replace("Hey!", "Hey $name!")
+        val moodLine = _uiState.value.voiceMood.sampleLine
+            .replace("Hey!", "Hey $name!")
             .replace("Hey there!", "Hey $name!")
         voiceOutput.speak(moodLine)
+    }
+
+    fun openQuickKeyDialog(
+        title: String = "Unlock Human Female Voice & AI Brain",
+        reason: String = "Android's built-in TTS sounds robotic. Paste a free Gemini key (1 key for BOTH smart AI + natural sweet female voice) or ElevenLabs key below.",
+        defaultProvider: QuickKeyProvider = QuickKeyProvider.GEMINI_FREE,
+        pendingPromptToRetry: String? = null,
+        testVoiceAfterSave: Boolean = true
+    ) {
+        _uiState.update {
+            it.copy(
+                apiKeyDialog = ApiKeyDialogState(
+                    title = title,
+                    reason = reason,
+                    defaultProvider = defaultProvider,
+                    pendingPromptToRetry = pendingPromptToRetry,
+                    testVoiceAfterSave = testVoiceAfterSave
+                )
+            )
+        }
+    }
+
+    fun dismissApiKeyDialog() {
+        _uiState.update { it.copy(apiKeyDialog = null) }
+    }
+
+    fun applyQuickApiKey(
+        provider: QuickKeyProvider,
+        rawApiKey: String,
+        useForVoiceToo: Boolean,
+        geminiVoiceId: String
+    ) {
+        val apiKey = rawApiKey.trim()
+        val pendingRetry = _uiState.value.apiKeyDialog?.pendingPromptToRetry
+        val testAfter = _uiState.value.apiKeyDialog?.testVoiceAfterSave ?: true
+
+        viewModelScope.launch {
+            when (provider) {
+                QuickKeyProvider.GEMINI_FREE -> {
+                    val newAiConfig = AiConfig(
+                        mode = AiMode.HYBRID,
+                        preset = AiProviderPreset.GEMINI,
+                        baseUrl = AiProviderPreset.GEMINI.defaultBaseUrl,
+                        model = AiProviderPreset.GEMINI.defaultModel,
+                        apiKey = apiKey
+                    )
+                    settingsRepository.saveAiConfig(newAiConfig)
+                    if (useForVoiceToo) {
+                        val newTts = CloudTtsConfig(
+                            provider = CloudTtsProvider.GEMINI_TTS,
+                            baseUrl = CloudTtsProvider.GEMINI_TTS.defaultBaseUrl,
+                            model = CloudTtsProvider.GEMINI_TTS.defaultModel,
+                            voiceId = geminiVoiceId,
+                            apiKey = apiKey
+                        )
+                        settingsRepository.saveCloudTtsConfig(newTts)
+                        voiceOutput.updateConfig(
+                            voiceName = _uiState.value.ttsVoiceName,
+                            rate = _uiState.value.ttsRate,
+                            pitchValue = _uiState.value.ttsPitch,
+                            mood = _uiState.value.voiceMood,
+                            cloudTtsConfig = newTts
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            apiKeyDialog = null,
+                            statusNotice = if (useForVoiceToo) {
+                                "Gemini AI Brain + Human Voice ($geminiVoiceId) activated!"
+                            } else {
+                                "Gemini AI Brain activated!"
+                            }
+                        )
+                    }
+                }
+                QuickKeyProvider.ELEVENLABS -> {
+                    val newTts = CloudTtsConfig(
+                        provider = CloudTtsProvider.ELEVENLABS,
+                        baseUrl = CloudTtsProvider.ELEVENLABS.defaultBaseUrl,
+                        model = CloudTtsProvider.ELEVENLABS.defaultModel,
+                        voiceId = CloudTtsProvider.ELEVENLABS.defaultVoiceId,
+                        apiKey = apiKey
+                    )
+                    settingsRepository.saveCloudTtsConfig(newTts)
+                    voiceOutput.updateConfig(
+                        voiceName = _uiState.value.ttsVoiceName,
+                        rate = _uiState.value.ttsRate,
+                        pitchValue = _uiState.value.ttsPitch,
+                        mood = _uiState.value.voiceMood,
+                        cloudTtsConfig = newTts
+                    )
+                    _uiState.update {
+                        it.copy(
+                            apiKeyDialog = null,
+                            statusNotice = "ElevenLabs human female voice (Sarah) activated!"
+                        )
+                    }
+                }
+                QuickKeyProvider.GROQ_FREE -> {
+                    settingsRepository.saveAiConfig(
+                        AiConfig(
+                            mode = AiMode.HYBRID,
+                            preset = AiProviderPreset.GROQ,
+                            baseUrl = AiProviderPreset.GROQ.defaultBaseUrl,
+                            model = AiProviderPreset.GROQ.defaultModel,
+                            apiKey = apiKey
+                        )
+                    )
+                    _uiState.update {
+                        it.copy(apiKeyDialog = null, statusNotice = "Groq free AI Brain activated!")
+                    }
+                }
+                QuickKeyProvider.OPENROUTER -> {
+                    settingsRepository.saveAiConfig(
+                        AiConfig(
+                            mode = AiMode.HYBRID,
+                            preset = AiProviderPreset.OPENROUTER,
+                            baseUrl = AiProviderPreset.OPENROUTER.defaultBaseUrl,
+                            model = AiProviderPreset.OPENROUTER.defaultModel,
+                            apiKey = apiKey
+                        )
+                    )
+                    _uiState.update {
+                        it.copy(apiKeyDialog = null, statusNotice = "OpenRouter AI Brain activated!")
+                    }
+                }
+            }
+
+            if (!pendingRetry.isNullOrBlank()) {
+                delay(180L)
+                handleUserPrompt(pendingRetry)
+            } else if (testAfter && (provider == QuickKeyProvider.ELEVENLABS || (provider == QuickKeyProvider.GEMINI_FREE && useForVoiceToo))) {
+                delay(180L)
+                val name = _uiState.value.preferredName.ifBlank { "friend" }
+                voiceOutput.speak("Hey $name! Now I'm using my new warm, natural voice. How do I sound?")
+            }
+        }
     }
 
     fun requestShowMicRationale(show: Boolean) {
@@ -519,6 +662,22 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     replyText = result.text
                     badge = result.sourceBadge
                     notice = result.reason
+                    val needsKey = result.reason.contains("not configured", ignoreCase = true) ||
+                        result.reason.contains("HTTP 401", ignoreCase = true) ||
+                        result.reason.contains("HTTP 403", ignoreCase = true)
+                    if (needsKey && _uiState.value.apiKeyDialog == null) {
+                        val isAuthErr = result.reason.contains("401") || result.reason.contains("403")
+                        openQuickKeyDialog(
+                            title = if (isAuthErr) "API Key Invalid / Expired" else "Paste API Key to Unlock AI & Voice",
+                            reason = if (isAuthErr) {
+                                "${result.reason} Paste a fresh key below."
+                            } else {
+                                "Paste a free Gemini key once to answer any question AND unlock a truly natural human female voice!"
+                            },
+                            pendingPromptToRetry = prompt,
+                            testVoiceAfterSave = false
+                        )
+                    }
                 }
             }
 

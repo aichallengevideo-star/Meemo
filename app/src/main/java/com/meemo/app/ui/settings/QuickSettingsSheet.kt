@@ -43,6 +43,7 @@ import com.meemo.app.ai.AiProviderPreset
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.CloudTtsConfig
 import com.meemo.app.core.CloudTtsProvider
+import com.meemo.app.core.GEMINI_FEMALE_VOICES
 import com.meemo.app.core.HudUiState
 import com.meemo.app.core.VoiceMood
 import com.meemo.app.ui.hud.HudActionButton
@@ -74,6 +75,7 @@ fun QuickSettingsSheet(
     onSaveCloudTtsConfig: (CloudTtsConfig) -> Unit,
     onClearCloudTtsKey: () -> Unit,
     onInstallHdVoices: () -> Unit,
+    onOpenQuickKeyPopup: () -> Unit,
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
     onPitchChanged: (Float) -> Unit,
@@ -113,6 +115,17 @@ fun QuickSettingsSheet(
                 text = "MEEMO SETUP & AI BRAIN",
                 style = MaterialTheme.typography.titleLarge,
                 color = MeemoColors.CyanCore
+            )
+
+            HudActionButton(
+                label = "Quick API Key & Human Voice Popup",
+                accentColor = MeemoColors.AmberAccent,
+                isActive = true,
+                onClick = {
+                    onDismiss()
+                    onOpenQuickKeyPopup()
+                },
+                modifier = Modifier.fillMaxWidth()
             )
 
             // Preferred Name
@@ -322,6 +335,23 @@ fun QuickSettingsSheet(
                 color = MeemoColors.AmberSoft
             )
 
+            if (ttsProvider == CloudTtsProvider.GEMINI_TTS) {
+                Text("Select Human Female Voice:", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GEMINI_FEMALE_VOICES.forEach { gv ->
+                        PillChoice(
+                            label = gv.label,
+                            selected = ttsVoiceId == gv.id,
+                            accent = MeemoColors.AmberAccent,
+                            onClick = { ttsVoiceId = gv.id }
+                        )
+                    }
+                }
+            }
+
             if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
                 OutlinedTextField(
                     value = ttsBaseUrl,
@@ -379,7 +409,24 @@ fun QuickSettingsSheet(
                     },
                     modifier = Modifier.weight(1f)
                 )
-                if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
+                if (ttsProvider == CloudTtsProvider.GEMINI_TTS) {
+                Text("Select Human Female Voice:", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GEMINI_FEMALE_VOICES.forEach { gv ->
+                        PillChoice(
+                            label = gv.label,
+                            selected = ttsVoiceId == gv.id,
+                            accent = MeemoColors.AmberAccent,
+                            onClick = { ttsVoiceId = gv.id }
+                        )
+                    }
+                }
+            }
+
+            if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
                     HudActionButton(
                         label = "Clear Key",
                         accentColor = MeemoColors.DangerCoral,

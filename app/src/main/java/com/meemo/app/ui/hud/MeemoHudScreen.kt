@@ -89,6 +89,9 @@ fun MeemoHudScreen(
     onSaveCloudTtsConfig: (CloudTtsConfig) -> Unit,
     onClearCloudTtsKey: () -> Unit,
     onInstallHdVoices: () -> Unit,
+    onOpenQuickKeyDialog: () -> Unit,
+    onDismissApiKeyDialog: () -> Unit,
+    onApplyQuickApiKey: (QuickKeyProvider, String, Boolean, String) -> Unit,
     onPauseOrResumeTapped: () -> Unit,
     onMinimizeTapped: () -> Unit,
     onEndSessionTapped: () -> Unit,
@@ -335,6 +338,7 @@ fun MeemoHudScreen(
                                 }
                             },
                             onChatClick = { showChat = true },
+                            onOpenKeyPopup = onOpenQuickKeyDialog,
                             onToggleContinuous = onToggleContinuous,
                             onPauseOrResumeClick = onPauseOrResumeTapped,
                             onMinimizeClick = onMinimizeTapped,
@@ -406,11 +410,20 @@ fun MeemoHudScreen(
             onSaveCloudTtsConfig = onSaveCloudTtsConfig,
             onClearCloudTtsKey = onClearCloudTtsKey,
             onInstallHdVoices = onInstallHdVoices,
+            onOpenQuickKeyPopup = onOpenQuickKeyDialog,
             onSelectVoice = onSelectVoice,
             onRateChanged = onRateChanged,
             onPitchChanged = onPitchChanged,
             onTestVoice = onTestVoice,
             onPreviewState = onPreviewState
+        )
+    }
+
+    uiState.apiKeyDialog?.let { dlgState ->
+        ApiKeyPromptDialog(
+            dialogState = dlgState,
+            onDismiss = onDismissApiKeyDialog,
+            onSave = onApplyQuickApiKey
         )
     }
 }

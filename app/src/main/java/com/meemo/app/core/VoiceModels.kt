@@ -12,6 +12,7 @@ enum class VoiceMood(
     val pitch: Float,
     val sentencePauseMs: Long,
     val clausePauseMs: Long,
+    val stylePrompt: String,
     val sampleLine: String
 ) {
     SOFT_WARM(
@@ -20,6 +21,7 @@ enum class VoiceMood(
         pitch = 1.07f,
         sentencePauseMs = 170L,
         clausePauseMs = 85L,
+        stylePrompt = "Speak in a soft, sweet, warm, affectionate, natural human female voice with gentle smile and caring emotion",
         sampleLine = "Hey! It's so lovely to hear you today. Tell me, how's your day going?"
     ),
     ENERGETIC(
@@ -28,6 +30,7 @@ enum class VoiceMood(
         pitch = 1.11f,
         sentencePauseMs = 120L,
         clausePauseMs = 60L,
+        stylePrompt = "Speak in a bright, energetic, cheerful, playful, youthful natural human female voice full of warmth",
         sampleLine = "Hey there! Energy is high and systems are glowing. Let's build something awesome together!"
     ),
     GENTLE_CARE(
@@ -36,6 +39,7 @@ enum class VoiceMood(
         pitch = 1.03f,
         sentencePauseMs = 220L,
         clausePauseMs = 110L,
+        stylePrompt = "Speak softly, slowly, calmly, and tenderly like a caring, comforting natural human female companion",
         sampleLine = "Take a deep breath and relax for a moment. I'm right here with you whenever you're ready."
     ),
     SCI_FI(
@@ -44,6 +48,7 @@ enum class VoiceMood(
         pitch = 1.15f,
         sentencePauseMs = 140L,
         clausePauseMs = 70L,
+        stylePrompt = "Speak in a crisp, clear, gently futuristic yet warm female assistant voice",
         sampleLine = "MEEMO neural core online. All telemetry and voice channels are nominal."
     )
 }
@@ -60,29 +65,45 @@ enum class CloudTtsProvider(
         defaultBaseUrl = "",
         defaultModel = "",
         defaultVoiceId = "",
-        hint = "Free built-in Google/Android neural HD voice with natural pause pacing."
+        hint = "Built-in Android TTS (sounds slightly robotic). Switch to Gemini/ElevenLabs for real human voice."
+    ),
+    GEMINI_TTS(
+        label = "GEMINI (FREE)",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+        defaultModel = "gemini-2.5-flash-preview-tts",
+        defaultVoiceId = "Aoede",
+        hint = "FREE human-like female voice from aistudio.google.com! Supports English & Hinglish naturally."
     ),
     ELEVENLABS(
         label = "ELEVENLABS",
         defaultBaseUrl = "https://api.elevenlabs.io/v1",
         defaultModel = "eleven_multilingual_v2",
-        defaultVoiceId = "EXAVITQu4vr4xnSDxMaL", // Sarah — soft, warm, expressive female voice
-        hint = "Ultra-natural warm & expressive voices (free tier ~10k chars/mo)."
+        defaultVoiceId = "EXAVITQu4vr4xnSDxMaL",
+        hint = "Ultra-natural warm & expressive female voice 'Sarah' (free tier ~10k chars/mo)."
     ),
     OPENAI_COMPAT(
         label = "OPENAI / KOKORO",
         defaultBaseUrl = "https://api.openai.com/v1",
         defaultModel = "tts-1",
-        defaultVoiceId = "nova", // Bright, energetic, warm female voice
+        defaultVoiceId = "nova",
         hint = "Works with OpenAI TTS ('nova'/'shimmer') or self-hosted Kokoro / XTTS."
     )
 }
 
+data class GeminiFemaleVoice(val id: String, val label: String)
+
+val GEMINI_FEMALE_VOICES = listOf(
+    GeminiFemaleVoice("Aoede", "Aoede • Sweet"),
+    GeminiFemaleVoice("Leda", "Leda • Soft"),
+    GeminiFemaleVoice("Kore", "Kore • Warm"),
+    GeminiFemaleVoice("Zephyr", "Zephyr • Energetic")
+)
+
 data class CloudTtsConfig(
     val provider: CloudTtsProvider = CloudTtsProvider.SYSTEM_HD,
-    val baseUrl: String = CloudTtsProvider.ELEVENLABS.defaultBaseUrl,
-    val model: String = CloudTtsProvider.ELEVENLABS.defaultModel,
-    val voiceId: String = CloudTtsProvider.ELEVENLABS.defaultVoiceId,
+    val baseUrl: String = CloudTtsProvider.GEMINI_TTS.defaultBaseUrl,
+    val model: String = CloudTtsProvider.GEMINI_TTS.defaultModel,
+    val voiceId: String = CloudTtsProvider.GEMINI_TTS.defaultVoiceId,
     val apiKey: String = ""
 ) {
     val isCloudActive: Boolean
@@ -93,13 +114,13 @@ data class CloudTtsConfig(
 }
 
 /**
- * Pure-Kotlin prosody & voice scoring helpers (unit-testable on JVM).
+ * Pure-Kotlin prosody, voice ranking, Gemini audio extraction & WAV helpers (unit-testable on JVM).
  */
 object VoiceProsody {
     private val knownSoftFemaleTokens = listOf(
         "ena", "enc", "end", "ene", "hia", "hic", "hid",
         "sfg", "tpf", "tpc", "tpd", "iob", "iog",
-        "female", "woman", "sarah", "aria", "nova", "ava", "emma", "maya", "ananya", "kajal"
+        "female", "woman", "sarah", "aria", "nova", "ava", "emma", "maya", "aoede", "leda", "kore", "zephyr"
     )
 
     data class SpeechChunk(val text: String, val pauseAfterMs: Long)
@@ -140,27 +161,95 @@ object VoiceProsody {
         return result
     }
 
+    fun buildGeminiTtsPrompt(text: String, mood: VoiceMood): String {
+        val clean = text.replace(Regex("[*_`#~]"), "").trim()
+        return "${mood.stylePrompt}: $clean"
+    }
+
     /**
-     * Higher score = warmer, higher-quality neural English/Hindi voice.
-     * Prioritizes HD/VeryHigh quality over legacy robotic offline voices!
+     * Extracts base64 audio bytes from Gemini `inlineData.data` JSON response without org.json.
      */
+    fun extractGeminiAudioBase64(json: String): String? {
+        val inlineIdx = json.indexOf("\"inlineData\"")
+        if (inlineIdx < 0) return null
+        val dataKey = "\"data\""
+        val keyIdx = json.indexOf(dataKey, inlineIdx)
+        if (keyIdx < 0) return null
+        var i = keyIdx + dataKey.length
+        while (i < json.length && (json[i] == ' ' || json[i] == ':' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t')) {
+            i++
+        }
+        if (i >= json.length || json[i] != '"') return null
+        i++
+        val endIdx = json.indexOf('"', i)
+        if (endIdx <= i) return null
+        return json.substring(i, endIdx)
+    }
+
+    /**
+     * Wraps raw signed 16-bit LE mono PCM (24 kHz) in a standard 44-byte RIFF/WAV header
+     * so Android MediaPlayer plays it cleanly. Leaves data untouched if already a WAV container.
+     */
+    fun pcm24kMonoToWav(audioBytes: ByteArray, sampleRate: Int = 24_000): ByteArray {
+        if (audioBytes.size >= 4 &&
+            audioBytes[0] == 'R'.code.toByte() &&
+            audioBytes[1] == 'I'.code.toByte() &&
+            audioBytes[2] == 'F'.code.toByte() &&
+            audioBytes[3] == 'F'.code.toByte()
+        ) {
+            return audioBytes
+        }
+        val channels = 1
+        val bitsPerSample = 16
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        val dataSize = audioBytes.size
+        val chunkSize = 36 + dataSize
+
+        val out = ByteArray(44 + dataSize)
+        fun writeAscii(offset: Int, s: String) {
+            for (k in s.indices) out[offset + k] = s[k].code.toByte()
+        }
+        fun writeIntLE(offset: Int, v: Int) {
+            out[offset] = (v and 0xFF).toByte()
+            out[offset + 1] = ((v shr 8) and 0xFF).toByte()
+            out[offset + 2] = ((v shr 16) and 0xFF).toByte()
+            out[offset + 3] = ((v shr 24) and 0xFF).toByte()
+        }
+        fun writeShortLE(offset: Int, v: Int) {
+            out[offset] = (v and 0xFF).toByte()
+            out[offset + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+
+        writeAscii(0, "RIFF")
+        writeIntLE(4, chunkSize)
+        writeAscii(8, "WAVE")
+        writeAscii(12, "fmt ")
+        writeIntLE(16, 16)
+        writeShortLE(20, 1) // PCM
+        writeShortLE(22, channels)
+        writeIntLE(24, sampleRate)
+        writeIntLE(28, byteRate)
+        writeShortLE(32, blockAlign)
+        writeShortLE(34, bitsPerSample)
+        writeAscii(36, "data")
+        writeIntLE(40, dataSize)
+        System.arraycopy(audioBytes, 0, out, 44, dataSize)
+        return out
+    }
+
     fun scoreVoice(name: String, localeTag: String, quality: Int, isNetwork: Boolean): Int {
         var score = 0
         val n = name.lowercase(Locale.ENGLISH)
         val loc = localeTag.lowercase(Locale.ENGLISH)
 
-        // Quality is the #1 factor separating natural neural TTS from metallic robotic TTS
         score += when {
             quality >= 500 -> 100
             quality >= 400 -> 85
             quality >= 300 -> 50
             else -> 10
         }
-
-        // Google neural network voices ("-network") generally sound far warmer & smoother than "-local"
         if (n.contains("network") || isNetwork) score += 28
-
-        // Accent preference for natural Hinglish/Indian English + soft US English
         score += when {
             loc.startsWith("en-in") -> 32
             loc.startsWith("hi-in") -> 30
@@ -168,11 +257,8 @@ object VoiceProsody {
             loc.startsWith("en-gb") -> 18
             else -> 0
         }
-
-        // Soft female voice token hints
         if (knownSoftFemaleTokens.any { n.contains(it) }) score += 22
         if (n.contains("male") && !n.contains("female")) score -= 25
-
         return score
     }
 }

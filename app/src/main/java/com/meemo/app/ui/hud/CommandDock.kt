@@ -59,6 +59,7 @@ fun CommandDock(
     onMicClick: () -> Unit,
     onVoiceClick: () -> Unit,
     onChatClick: () -> Unit,
+    onOpenKeyPopup: () -> Unit,
     onToggleContinuous: () -> Unit,
     onPauseOrResumeClick: () -> Unit,
     onMinimizeClick: () -> Unit,
@@ -139,32 +140,59 @@ fun CommandDock(
                     )
                 }
 
-                // Continuous Auto-Listen toggle pill
-                val autoOn = uiState.continuousListeningEnabled
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (autoOn) MeemoColors.SuccessTeal.copy(alpha = 0.16f)
-                            else MeemoColors.BgSurfaceSolid
-                        )
-                        .border(
-                            0.9.dp,
-                            if (autoOn) MeemoColors.SuccessTeal.copy(alpha = 0.68f)
-                            else MeemoColors.MutedSlate.copy(alpha = 0.5f),
-                            RoundedCornerShape(50)
-                        )
-                        .clickable(onClick = onToggleContinuous)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = if (autoOn) "AUTO-LISTEN • ON" else "AUTO-LISTEN • OFF",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 7.4.sp,
-                        letterSpacing = 0.8.sp,
-                        color = if (autoOn) MeemoColors.SuccessTeal else MeemoColors.TextSecondary
-                    )
+                    val hasHumanVoice = uiState.cloudTtsConfig.isCloudActive
+                    val hasAiKey = uiState.aiConfig.isCloudConfigured
+                    if (!hasHumanVoice || !hasAiKey) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MeemoColors.AmberAccent.copy(alpha = 0.20f))
+                                .border(0.9.dp, MeemoColors.AmberAccent.copy(alpha = 0.8f), RoundedCornerShape(50))
+                                .clickable(onClick = onOpenKeyPopup)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (!hasHumanVoice) "HUMAN VOICE • KEY" else "AI KEY",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 7.sp,
+                                letterSpacing = 0.6.sp,
+                                color = MeemoColors.AmberSoft
+                            )
+                        }
+                    }
+
+                    // Continuous Auto-Listen toggle pill
+                    val autoOn = uiState.continuousListeningEnabled
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (autoOn) MeemoColors.SuccessTeal.copy(alpha = 0.16f)
+                                else MeemoColors.BgSurfaceSolid
+                            )
+                            .border(
+                                0.9.dp,
+                                if (autoOn) MeemoColors.SuccessTeal.copy(alpha = 0.68f)
+                                else MeemoColors.MutedSlate.copy(alpha = 0.5f),
+                                RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onToggleContinuous)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (autoOn) "AUTO • ON" else "AUTO • OFF",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 7.sp,
+                            letterSpacing = 0.6.sp,
+                            color = if (autoOn) MeemoColors.SuccessTeal else MeemoColors.TextSecondary
+                        )
+                    }
                 }
             }
 

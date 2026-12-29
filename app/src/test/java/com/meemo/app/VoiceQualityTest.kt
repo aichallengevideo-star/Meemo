@@ -1,7 +1,9 @@
 package com.meemo.app
 
+import com.meemo.app.core.VoiceMood
 import com.meemo.app.core.VoiceProsody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +37,32 @@ class VoiceQualityTest {
         assertEquals("Hey Sanjay!", chunks[0].text)
         assertEquals(170L, chunks[0].pauseAfterMs)
         assertEquals(0L, chunks.last().pauseAfterMs)
+    }
+
+    @Test
+    fun pcm24kMonoToWav_prependsValidRiffHeader() {
+        val fakePcm = ByteArray(4800) { 1 }
+        val wav = VoiceProsody.pcm24kMonoToWav(fakePcm, sampleRate = 24_000)
+        assertEquals(44 + fakePcm.size, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4))
+        assertEquals("WAVE", String(wav, 8, 4))
+        // Passing an already-wrapped WAV leaves it unchanged
+        val untouched = VoiceProsody.pcm24kMonoToWav(wav)
+        assertEquals(wav.size, untouched.size)
+    }
+
+    @Test
+    fun extractGeminiAudioBase64_parsesInlineDataPayload() {
+        val sampleJson = """{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"AQIDBA=="}}]}}]}"""
+        val extracted = VoiceProsody.extractGeminiAudioBase64(sampleJson)
+        assertNotNull(extracted)
+        assertEquals("AQIDBA==", extracted)
+    }
+
+    @Test
+    fun buildGeminiTtsPrompt_includesEmotionStyle() {
+        val prompt = VoiceProsody.buildGeminiTtsPrompt("Hello Sanjay!", VoiceMood.SOFT_WARM)
+        assertTrue(prompt.contains("soft"))
+        assertTrue(prompt.contains("Hello Sanjay!"))
     }
 }
