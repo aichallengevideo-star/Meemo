@@ -29,7 +29,7 @@ data class DeviceTelemetry(
     val cpuCores: Int = Runtime.getRuntime().availableProcessors(),
     val cpuFreqMhz: Int? = null,
     val cpuSourceLabel: String = "APP",
-    val processorLabel: String = Build.HARDWARE.uppercase(Locale.ENGLISH),
+    val processorLabel: String = "ARM64",
     val batteryPercent: Int = 0,
     val batteryCharging: Boolean = false,
     val batteryTempC: Float = 0f,
