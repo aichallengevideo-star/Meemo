@@ -131,7 +131,7 @@ fun TopStatusStrip(
                     color = MeemoColors.CyanCore
                 )
                 Text(
-                    text = "COMPANION • PHASE 1 UI",
+                    text = "COMPANION • PHASE 2 LIVE",
                     style = MaterialTheme.typography.labelSmall,
                     color = MeemoColors.TextSecondary
                 )

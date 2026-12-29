@@ -47,9 +47,17 @@ fun MeemoOrbCanvas(
     state: AssistantState,
     reducedMotion: Boolean,
     isActive: Boolean,
+    audioLevel: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val shouldAnimate = isActive && !reducedMotion && state != AssistantState.PAUSED && state != AssistantState.OFFLINE
+    val smoothAudio by animateFloatAsState(
+        targetValue = if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) {
+            audioLevel.coerceIn(0f, 1f)
+        } else 0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "audioLevel"
+    )
 
     val revealProgress by animateFloatAsState(
         targetValue = if (state == AssistantState.BOOT) 0.72f else 1f,
@@ -238,7 +246,7 @@ fun MeemoOrbCanvas(
             }
 
             // 5. Dual-hemisphere luminous primary ring (cyan left, warm orange right)
-            val mainRingR = maxR * 0.72f + (if (state == AssistantState.LISTENING) maxR * 0.025f * breathe else 0f)
+            val mainRingR = maxR * 0.72f + (if (state == AssistantState.LISTENING) maxR * (0.022f * breathe + 0.045f * smoothAudio) else 0f)
             rotate(degrees = fastArcRotation, pivot = center) {
                 drawArc(
                     color = primaryCyan.copy(alpha = 0.85f * energyAlpha),
@@ -304,14 +312,14 @@ fun MeemoOrbCanvas(
                 )
             }
 
-            // 7. Speaking / Listening radial harmonic equalizer bars
+            // 7. Speaking / Listening radial harmonic equalizer bars (coupled to real mic RMS!)
             if (state == AssistantState.SPEAKING || state == AssistantState.LISTENING || state == AssistantState.THINKING) {
                 drawRadialWaves(
                     center = center,
                     baseR = maxR * 0.51f,
-                    maxAmp = maxR * (if (state == AssistantState.SPEAKING) 0.11f else 0.065f),
+                    maxAmp = maxR * (if (state == AssistantState.SPEAKING) 0.12f else 0.06f + 0.09f * smoothAudio),
                     phase = fastArcRotation * (PI.toFloat() / 180f) * 2.2f,
-                    breathe = breathe,
+                    breathe = (breathe * 0.65f + smoothAudio * 0.9f).coerceIn(0f, 1f),
                     cyanColor = primaryCyan.copy(alpha = 0.78f * energyAlpha),
                     amberColor = accentAmber.copy(alpha = 0.72f * energyAlpha)
                 )

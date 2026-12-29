@@ -2,6 +2,7 @@ package com.meemo.app.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -37,13 +40,15 @@ import com.meemo.app.core.AssistantState
 import com.meemo.app.core.HudUiState
 import com.meemo.app.ui.hud.HudActionButton
 import com.meemo.app.ui.theme.MeemoColors
+import java.util.Locale
 
 /**
- * Phase 1 Quick Settings sheet:
+ * Phase 2 Setup & Diagnostics sheet:
  * - Edit or clear locally saved preferred name
- * - Toggle reduced motion / low-power animations
- * - Preview orb states (honestly labeled as UI previews)
- * - View truthful implementation status across PRD Phases 1–6
+ * - Voice engine selection, speech rate & pitch tuning + Test Voice button
+ * - Reduced motion / low-power animations
+ * - Orb animation state previewer
+ * - Truthful module status across PRD Phases 1–6
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -53,6 +58,10 @@ fun QuickSettingsSheet(
     onSaveName: (String) -> Unit,
     onClearName: () -> Unit,
     onToggleReducedMotion: (Boolean) -> Unit,
+    onSelectVoice: (String) -> Unit,
+    onRateChanged: (Float) -> Unit,
+    onPitchChanged: (Float) -> Unit,
+    onTestVoice: () -> Unit,
     onPreviewState: (AssistantState) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -118,6 +127,80 @@ fun QuickSettingsSheet(
 
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
+            // Voice Output Tuning (Phase 2)
+            Text(
+                text = if (uiState.isTtsReady) "VOICE ENGINE (LIVE)" else "VOICE ENGINE (INITIALIZING / UNAVAILABLE)",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (uiState.isTtsReady) MeemoColors.AmberSoft else MeemoColors.DangerCoral
+            )
+
+            Text(
+                text = "Speech Rate: ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsRate)}x",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Slider(
+                value = uiState.ttsRate,
+                onValueChange = onRateChanged,
+                valueRange = 0.7f..1.4f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MeemoColors.CyanCore,
+                    activeTrackColor = MeemoColors.CyanCore
+                )
+            )
+
+            Text(
+                text = "Pitch (Warm/Robotic Tune): ${String.format(Locale.ENGLISH, "%.2f", uiState.ttsPitch)}",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Slider(
+                value = uiState.ttsPitch,
+                onValueChange = onPitchChanged,
+                valueRange = 0.75f..1.45f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MeemoColors.AmberAccent,
+                    activeTrackColor = MeemoColors.AmberAccent
+                )
+            )
+
+            if (uiState.availableVoices.isNotEmpty()) {
+                Text("Select Voice (${uiState.availableVoices.size} detected):", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    uiState.availableVoices.take(8).forEach { voice ->
+                        val selected = voice.name == uiState.ttsVoiceName
+                        Text(
+                            text = voice.displayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) MeemoColors.BgVoid else MeemoColors.IceWhite,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) MeemoColors.CyanCore else MeemoColors.BgDeepNavy
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) MeemoColors.CyanCore else MeemoColors.MutedSlate,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .clickable { onSelectVoice(voice.name) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            HudActionButton(
+                label = "Test MEEMO Voice",
+                accentColor = MeemoColors.AmberAccent,
+                isActive = uiState.isTtsReady,
+                onClick = onTestVoice,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
+
             // Motion / Power safeguard
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -145,7 +228,7 @@ fun QuickSettingsSheet(
             HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
 
             // Orb animation previewer
-            Text("ORB STATE PREVIEW (UI ONLY)", style = MaterialTheme.typography.labelMedium)
+            Text("ORB STATE PREVIEW", style = MaterialTheme.typography.labelMedium)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -186,8 +269,8 @@ fun QuickSettingsSheet(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ModuleStatusRow("HUD, Orb & Name Persistence", "LIVE (Phase 1)", MeemoColors.SuccessTeal)
-                ModuleStatusRow("Voice STT / TTS & Chat", "PENDING (Phase 2)", MeemoColors.AmberSoft)
+                ModuleStatusRow("HUD, Orb & Live Telemetry", "LIVE (Phase 1+)", MeemoColors.SuccessTeal)
+                ModuleStatusRow("Voice STT / TTS & Chat", "LIVE (Phase 2)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Hybrid AI Router", "PENDING (Phase 3)", MeemoColors.AmberSoft)
                 ModuleStatusRow("Memory Manager (Room)", "PENDING (Phase 4)", MeemoColors.AmberSoft)
                 ModuleStatusRow("Floating Sphere Overlay", "PENDING (Phase 5)", MeemoColors.AmberSoft)

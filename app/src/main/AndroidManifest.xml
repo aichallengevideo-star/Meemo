@@ -1,10 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Phase 1 requests NO runtime dangerous permissions.
-         RECORD_AUDIO, SYSTEM_ALERT_WINDOW, POST_NOTIFICATIONS, and
-         FOREGROUND_SERVICE_MICROPHONE are added in Phases 2, 5, and 6
-         only alongside their explicit user-facing opt-in flows. -->
+    <!-- Phase 2: Microphone permission requested ONLY in context when user taps Listen. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Non-dangerous permission used to read live Wi-Fi / Cellular network state for HUD telemetry. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Required on Android 11–16 so SpeechRecognizer and TextToSpeech can discover system engines. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <!-- SYSTEM_ALERT_WINDOW, POST_NOTIFICATIONS, and FOREGROUND_SERVICE_MICROPHONE
+         are intentionally deferred to Phases 5 and 6 with their opt-in flows. -->
 
     <application
         android:allowBackup="false"
