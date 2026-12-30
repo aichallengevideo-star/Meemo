@@ -88,7 +88,7 @@ object LocalAssistantEngine {
                 "अपना ख़याल रखना$namePart! आराम कीजिए, मैं यहीं आपका इंतज़ार करूँगी।"
 
             else ->
-                "मैंने सुना$namePart: \"${userText.trim()}\"। अभी मैं लोकल मोड में हूँ — RAM, ROM, CPU, बैटरी, समय और मेमोरी तुरंत बता सकती हूँ। ऑनलाइन AI से बात करने के लिए Setup में Gemini key चेक कर लें।"
+                "मैंने सुना$namePart: \"${userText.trim()}\"। अभी Ollama/AI सर्वर से कनेक्ट नहीं हो पा रहा — Termux में 'bash ~/start-meemo-ollama.sh' चालू करें या Setup में AI Brain चेक करें। तब तक मैं Skydive cursor, apps, अलार्म, बैटरी और समय तुरंत संभाल सकती हूँ!"
         }
     }
 

@@ -57,11 +57,13 @@ class CloudOpenAiCompatProvider : AiProvider {
 
         var conn: HttpURLConnection? = null
         try {
+            val isLocalLoopback = AiRouter.isLocalLoopbackUrl(cleanBase)
             val url = URL(endpoint)
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 22_000
+                connectTimeout = if (isLocalLoopback) 5_000 else 12_000
+                // Local Ollama cold-start loads ~1GB model into RAM (~11s on MT6878) — allow generous read timeout!
+                readTimeout = if (isLocalLoopback) 45_000 else 22_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
@@ -113,10 +115,16 @@ class CloudOpenAiCompatProvider : AiProvider {
                 )
             }
         } catch (e: Exception) {
+            val isLocalLoopback = AiRouter.isLocalLoopbackUrl(cleanBase)
+            val msg = if (isLocalLoopback) {
+                "Ollama ($cleanBase) is not running. Start it in Termux: bash ~/start-meemo-ollama.sh"
+            } else {
+                "Network unreachable (${e.javaClass.simpleName}). Using local fallback."
+            }
             AiResult.Fallback(
                 text = "",
-                sourceBadge = "CLOUD",
-                reason = "Network unreachable (${e.javaClass.simpleName}). Using local fallback."
+                sourceBadge = if (isLocalLoopback) "OLLAMA" else "CLOUD",
+                reason = msg
             )
         } finally {
             conn?.disconnect()

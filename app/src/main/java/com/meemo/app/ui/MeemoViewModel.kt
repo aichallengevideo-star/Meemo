@@ -31,6 +31,7 @@ import com.meemo.app.data.MemoryCategory
 import com.meemo.app.data.MemoryHelper
 import com.meemo.app.data.SecureKeyStore
 import com.meemo.app.data.SettingsRepository
+import com.meemo.app.service.MeemoForegroundService
 import com.meemo.app.ui.hud.ApiKeyDialogState
 import com.meemo.app.ui.hud.QuickKeyProvider
 import com.meemo.app.voice.SilentVoiceCapture
@@ -161,11 +162,10 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         onError = { err, isRecoverable ->
             val current = _uiState.value
             if (isRecoverable && current.isContinuousSessionActive && current.continuousListeningEnabled) {
+                // Return to 0%-beep AudioRecord VAD gate instead of looping SpeechRecognizer & beeping!
                 consecutiveRetries++
                 if (consecutiveRetries <= maxSilentRetries) {
-                    // Longer backoff for code 11 / busy disconnects so Google Speech reconnects cleanly!
-                    val backoff = if (err.contains("disconnect", true) || err.contains("busy", true)) 950L else 550L
-                    maybeAutoRestartListening(delayMs = backoff)
+                    maybeAutoRestartListening(delayMs = 480L)
                 } else {
                     stopContinuousSession("Auto-listen paused. Tap Mic to resume.")
                 }
@@ -195,6 +195,13 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        MeemoForegroundService.onStopRequested = {
+            viewModelScope.launch {
+                stopContinuousSession("Background listening stopped.")
+                voiceOutput.stop()
+                _uiState.update { it.copy(assistantState = AssistantState.PAUSED) }
+            }
+        }
         _uiState.update {
             it.copy(
                 isSpeechAvailable = voiceInput.isAvailable,
@@ -477,13 +484,39 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun startBeepFreeVadGate() {
+        _uiState.update { it.copy(assistantState = AssistantState.LISTENING, liveTranscript = "") }
+        silentMic.startVadGateOnly(
+            onRmsLevel = { level ->
+                if (_uiState.value.assistantState == AssistantState.LISTENING) {
+                    _uiState.update { it.copy(audioLevel = level) }
+                }
+            },
+            onSpeechDetected = {
+                viewModelScope.launch {
+                    val now = _uiState.value
+                    if (now.isSessionEnded || now.assistantState == AssistantState.PAUSED || !now.isContinuousSessionActive) {
+                        return@launch
+                    }
+                    _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
+                    voiceInput.startListening(suppressBeep = now.muteMicBeep, languageTag = "hi-IN")
+                }
+            },
+            onStatusError = { err ->
+                viewModelScope.launch {
+                    _uiState.update { it.copy(statusNotice = err) }
+                }
+            }
+        )
+    }
+
     private fun maybeAutoRestartListening(delayMs: Long) {
         val st = _uiState.value
         if (!st.isContinuousSessionActive || !st.continuousListeningEnabled) return
         if (st.isSessionEnded || st.assistantState == AssistantState.PAUSED) return
         if (st.assistantState == AssistantState.THINKING || st.assistantState == AssistantState.SPEAKING) return
 
-        // Use SilentVoiceCapture (beep-free AudioRecord loop!) when cloud key exists & not in 503/429 cooldown!
+        // Use pure AudioRecord silent capture when cloud STT key exists & not in cooldown
         if (shouldUseCloudSilentMic()) {
             restartListenJob?.cancel()
             restartListenJob = viewModelScope.launch {
@@ -499,23 +532,27 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     if (shouldUseCloudSilentMic()) {
                         startSilentCloudMicLoop()
                     } else {
-                        voiceInput.startListening(suppressBeep = now.muteMicBeep, languageTag = "hi-IN")
+                        startBeepFreeVadGate()
                     }
                 }
             }
             return
         }
 
+        // Offline / Ollama-only mode (NO cloud STT key): NEVER loop SpeechRecognizer (prevents HiOS ON/OFF beep!).
+        // Wait silently via 0%-beep AudioRecord VAD gate until user actually speaks!
         restartListenJob?.cancel()
         restartListenJob = viewModelScope.launch {
-            delay(delayMs)
+            delay(delayMs.coerceAtLeast(350L))
             val now = _uiState.value
             if (now.isContinuousSessionActive &&
                 now.continuousListeningEnabled &&
                 !now.isSessionEnded &&
-                now.assistantState == AssistantState.IDLE
+                now.assistantState != AssistantState.PAUSED &&
+                now.assistantState != AssistantState.THINKING &&
+                now.assistantState != AssistantState.SPEAKING
             ) {
-                voiceInput.startListening(suppressBeep = now.muteMicBeep, languageTag = "hi-IN")
+                startBeepFreeVadGate()
             }
         }
     }
@@ -934,6 +971,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             if (shouldUseCloudSilentMic()) {
                 startSilentCloudMicLoop()
             } else {
+                // Direct user tap starts one immediate listen turn; after that, returns to 0%-beep VAD gate!
                 voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
             }
             return
@@ -941,6 +979,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
         if (current.assistantState == AssistantState.LISTENING || current.isContinuousSessionActive) {
             wasListeningBeforeBackground = false
+            MeemoForegroundService.stop(appContext)
             stopContinuousSession("Listening stopped.")
             return
         }
@@ -963,6 +1002,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         if (shouldUseCloudSilentMic()) {
             startSilentCloudMicLoop()
         } else {
+            // Direct user tap hears immediately; subsequent idle turns wait silently in 0%-beep VAD gate!
             voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
         }
     }
@@ -1247,6 +1287,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             wasListeningBeforeBackground = false
             activePromptJob?.cancel()
+            MeemoForegroundService.stop(appContext)
             stopContinuousSession("Session paused. Microphone & voice released.")
             voiceOutput.stop()
             _uiState.update { it.copy(assistantState = AssistantState.PAUSED) }
@@ -1273,19 +1314,33 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppBackgrounded() {
         val st = _uiState.value
-        if (st.isContinuousSessionActive || st.assistantState == AssistantState.LISTENING) {
-            wasListeningBeforeBackground = !st.isSessionEnded && st.assistantState != AssistantState.PAUSED
-            stopContinuousSession("Paused listening in background for privacy.")
+        val micGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        // Android 16 compliant: Keep live voice + Skydive Cursor commands WORKING in background
+        // via visible foreground notification (with Stop button) instead of killing the mic!
+        if (micGranted && st.isContinuousSessionActive && st.continuousListeningEnabled &&
+            !st.isSessionEnded && st.assistantState != AssistantState.PAUSED
+        ) {
+            MeemoForegroundService.start(appContext)
+            wasListeningBeforeBackground = true
+        } else if (st.assistantState == AssistantState.LISTENING) {
+            stopContinuousSession("Paused listening in background.")
         }
     }
 
     fun onAppResumed() {
+        MeemoForegroundService.stop(appContext)
         val st = _uiState.value
         val micGranted = ContextCompat.checkSelfPermission(
             appContext,
             android.Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (wasListeningBeforeBackground && micGranted && !st.isSessionEnded && st.assistantState != AssistantState.PAUSED && st.continuousListeningEnabled) {
+        if (wasListeningBeforeBackground && micGranted && !st.isSessionEnded &&
+            st.assistantState != AssistantState.PAUSED && st.continuousListeningEnabled &&
+            !st.isContinuousSessionActive
+        ) {
             wasListeningBeforeBackground = false
             _uiState.update {
                 it.copy(
@@ -1422,6 +1477,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        MeemoForegroundService.onStopRequested = null
         restartListenJob?.cancel()
         silentMic.stop()
         voiceInput.release()

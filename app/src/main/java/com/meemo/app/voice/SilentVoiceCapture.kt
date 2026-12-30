@@ -257,6 +257,101 @@ class SilentVoiceCapture {
         activeThread = thread
     }
 
+    /**
+     * 100% BEEP-FREE offline VAD Gate (`AudioRecord` only — ZERO SpeechRecognizer while idle!).
+     * Used when running Ollama locally (no cloud STT key) or during cloud STT cooldown so Android's
+     * unmutable SpeechRecognizer start/stop beep NEVER loops in the background!
+     * Fires [onSpeechDetected] once when clear human voice crosses the adaptive room noise threshold.
+     */
+    @SuppressLint("MissingPermission")
+    fun startVadGateOnly(
+        onRmsLevel: (Float) -> Unit,
+        onSpeechDetected: () -> Unit,
+        onStatusError: (String) -> Unit
+    ) {
+        val mySession = sessionSeq.incrementAndGet()
+        try {
+            activeThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        paused = false
+
+        val sampleRate = 16_000
+        val channelConfig = AudioFormat.CHANNEL_IN_MONO
+        val encoding = AudioFormat.ENCODING_PCM_16BIT
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, encoding).coerceAtLeast(3200)
+
+        fun isAlive(): Boolean = sessionSeq.get() == mySession && !Thread.currentThread().isInterrupted
+
+        val thread = Thread {
+            var recorder: AudioRecord? = null
+            try {
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    sampleRate,
+                    channelConfig,
+                    encoding,
+                    minBuf * 2
+                )
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    if (isAlive()) onStatusError("Microphone could not initialize.")
+                    return@Thread
+                }
+                recorder.startRecording()
+                val buffer = ShortArray(1024)
+
+                // Calibrate room noise floor silently (~0.45s)
+                var calSum = 0.0
+                var calCount = 0
+                while (isAlive() && calCount < 7) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        calSum += computeRms(buffer, read)
+                        calCount++
+                    }
+                }
+                var noiseFloor = if (calCount > 0) (calSum / calCount).coerceIn(110.0, 1800.0) else 260.0
+                var consecutiveLoud = 0
+
+                while (isAlive()) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read <= 0) continue
+                    val rms = computeRms(buffer, read)
+                    val startThreshold = (noiseFloor * 2.85).coerceAtLeast(noiseFloor + 540.0).coerceIn(760.0, 3800.0)
+                    onRmsLevel(((rms - noiseFloor) / (startThreshold * 1.65)).toFloat().coerceIn(0f, 1f))
+                    if (rms > startThreshold) {
+                        consecutiveLoud++
+                        if (consecutiveLoud >= 2) {
+                            onRmsLevel(0f)
+                            try { recorder.stop() } catch (_: Exception) {}
+                            try { recorder.release() } catch (_: Exception) {}
+                            recorder = null
+                            if (isAlive()) onSpeechDetected()
+                            return@Thread
+                        }
+                    } else {
+                        consecutiveLoud = 0
+                        noiseFloor = (noiseFloor * 0.94 + rms * 0.06).coerceIn(110.0, 1800.0)
+                    }
+                }
+            } catch (_: SecurityException) {
+                if (isAlive()) onStatusError("माइक permission चाहिए।")
+            } catch (_: InterruptedException) {
+            } catch (e: Exception) {
+                if (isAlive()) onStatusError("Mic gate error: ${e.javaClass.simpleName}")
+            } finally {
+                if (sessionSeq.get() == mySession) onRmsLevel(0f)
+                try { recorder?.stop() } catch (_: Exception) {}
+                try { recorder?.release() } catch (_: Exception) {}
+            }
+        }.apply {
+            name = "MeemoVadGate-$mySession"
+            isDaemon = true
+            start()
+        }
+        activeThread = thread
+    }
+
     private fun computeRms(buf: ShortArray, count: Int): Double {
         var sumSq = 0.0
         for (i in 0 until count) {

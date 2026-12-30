@@ -77,7 +77,11 @@ class MeemoFloatingOrbService : Service() {
                 startActivity(launch)
                 stopSelf()
             },
-            onTapClose = { stopSelf() },
+            onTapClose = {
+                com.meemo.app.service.MeemoForegroundService.onStopRequested?.invoke()
+                com.meemo.app.service.MeemoForegroundService.stop(this)
+                stopSelf()
+            },
             onDragDelta = { dx, dy ->
                 val p = layoutParams ?: return@FloatingAvatarView
                 p.x += dx

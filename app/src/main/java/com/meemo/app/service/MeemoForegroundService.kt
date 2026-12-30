@@ -26,6 +26,7 @@ class MeemoForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            onStopRequested?.invoke()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -79,8 +80,8 @@ class MeemoForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("MEEMO Active Session")
-            .setContentText("Tap to return • Say \"Hey Meemo\" (opt-in mode)")
+            .setContentTitle("MEEMO Live Voice Active")
+            .setContentText("Listening for voice & Skydive cursor commands • Tap Stop anytime")
             .setSmallIcon(R.drawable.ic_meemo_core)
             .setContentIntent(openPending)
             .setOngoing(true)
@@ -92,6 +93,9 @@ class MeemoForegroundService : Service() {
         const val CHANNEL_ID = "meemo_session_channel"
         const val NOTIF_ID = 601
         const val ACTION_STOP = "com.meemo.app.ACTION_STOP_FGS"
+
+        @Volatile
+        var onStopRequested: (() -> Unit)? = null
 
         fun start(context: Context): Boolean {
             return try {
