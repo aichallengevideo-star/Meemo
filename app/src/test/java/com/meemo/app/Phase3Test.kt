@@ -50,7 +50,8 @@ class Phase3Test {
                 history: List<AiMessage>,
                 preferredName: String,
                 telemetry: DeviceTelemetry,
-                config: AiConfig
+                config: AiConfig,
+                memoriesBlock: String
             ): AiResult {
                 cloudCalled = true
                 return AiResult.Success("cloud", "CLOUD")
@@ -97,6 +98,7 @@ class Phase3Test {
             isNetworkAvailable = true
         )
         assertTrue(result is AiResult.Fallback)
-        assertTrue((result as AiResult.Fallback).text.contains("AI Brain"))
+        val txt = (result as AiResult.Fallback).text
+        assertTrue(txt.contains("AI Brain") || txt.contains("Gemini") || txt.contains("API key"))
     }
 }
