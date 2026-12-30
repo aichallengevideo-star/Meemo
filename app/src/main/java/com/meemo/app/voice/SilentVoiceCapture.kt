@@ -314,7 +314,7 @@ class SilentVoiceCapture {
                 var consecutiveLoud = 0
 
                 while (isAlive()) {
-                    val read = recorder.read(buffer, 0, buffer.size)
+                    val read = recorder?.read(buffer, 0, buffer.size) ?: break
                     if (read <= 0) continue
                     val rms = computeRms(buffer, read)
                     val startThreshold = (noiseFloor * 2.85).coerceAtLeast(noiseFloor + 540.0).coerceIn(760.0, 3800.0)
@@ -323,8 +323,8 @@ class SilentVoiceCapture {
                         consecutiveLoud++
                         if (consecutiveLoud >= 2) {
                             onRmsLevel(0f)
-                            try { recorder.stop() } catch (_: Exception) {}
-                            try { recorder.release() } catch (_: Exception) {}
+                            try { recorder?.stop() } catch (_: Exception) {}
+                            try { recorder?.release() } catch (_: Exception) {}
                             recorder = null
                             if (isAlive()) onSpeechDetected()
                             return@Thread
