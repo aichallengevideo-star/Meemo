@@ -572,7 +572,7 @@ fun QuickSettingsSheet(
                 ModuleStatusRow("Continuous Voice & Chat", "LIVE (Phase 2+)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Hybrid AI Router + Keystore", "LIVE (Phase 3)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Persistent Memory Manager", "LIVE (Phase 4)", MeemoColors.SuccessTeal)
-                ModuleStatusRow("Floating Sphere Overlay", "PENDING (Phase 5)", MeemoColors.AmberSoft)
+                ModuleStatusRow("Floating Sphere Overlay", "LIVE (Phase 5)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Hey Meemo Wake Word", "PENDING (Phase 6)", MeemoColors.AmberSoft)
             }
             Spacer(modifier = Modifier.height(6.dp))

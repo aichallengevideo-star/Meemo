@@ -1,7 +1,10 @@
 package com.meemo.app.ui.hud
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -267,6 +270,32 @@ fun MeemoHudScreen(
                             fontSize = 8.5.sp,
                             color = MeemoColors.AmberSoft
                         )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(MeemoColors.BgSurface)
+                            .border(1.dp, NeonViolet.copy(alpha = 0.65f), CircleShape)
+                            .clickable {
+                                if (Settings.canDrawOverlays(context)) {
+                                    onMinimizeTapped()
+                                } else {
+                                    try {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    } catch (_: Exception) {
+                                        onMinimizeTapped()
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⤢", fontSize = 14.sp, color = NeonViolet)
                     }
                     Box(
                         modifier = Modifier

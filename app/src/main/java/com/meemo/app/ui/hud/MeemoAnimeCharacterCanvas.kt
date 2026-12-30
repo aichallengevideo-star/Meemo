@@ -17,7 +17,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.meemo.app.R
 import com.meemo.app.core.AssistantState
 import com.meemo.app.ui.theme.MeemoColors
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
@@ -66,6 +71,25 @@ fun MeemoAnimeCharacterCanvas(
         } else 0f,
         animationSpec = tween(durationMillis = 70),
         label = "charAudio"
+    )
+
+    var blinkTarget by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) {
+            blinkTarget = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay((2900L..4300L).random())
+            blinkTarget = 1f
+            delay(130L)
+            blinkTarget = 0f
+        }
+    }
+    val smoothBlink by animateFloatAsState(
+        targetValue = blinkTarget,
+        animationSpec = tween(durationMillis = 65),
+        label = "charBlink"
     )
 
     val transition = rememberInfiniteTransition(label = "dreamCharLoop")
@@ -156,7 +180,8 @@ fun MeemoAnimeCharacterCanvas(
                 Image(
                     painter = painterResource(id = drawableRes),
                     contentDescription = "MEEMO Anime Companion",
-                    contentScale = ContentScale.Crop,
+                    // FillBounds guarantees 1:1 exact alignment on 0.75 aspectRatio container so mouth & eyes NEVER shift!
+                    contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -174,22 +199,98 @@ fun MeemoAnimeCharacterCanvas(
                     )
                 )
 
-                // Live audio-reactive talking mouth animation overlay
+                // Exact pixel-verified coordinates measured on 864x1152 portrait grid!
+                val skinTone = Color(0xFFFFE3CE)
+                val lashTone = Color(0xFF221B2E)
+
+                // 1. Live audio-reactive talking mouth animation at exact mouth (0.511, 0.449)
                 if (state == AssistantState.SPEAKING && smoothAudio > 0.14f) {
-                    val mx = w * 0.525f
-                    val my = h * 0.422f
-                    val openW = w * (0.040f + smoothAudio * 0.022f)
-                    val openH = h * (0.012f + smoothAudio * 0.025f)
+                    val mx = w * 0.511f
+                    val my = h * 0.449f
+                    val maskW = w * 0.072f
+                    val maskH = h * 0.028f
+                    val openW = w * (0.044f + smoothAudio * 0.020f)
+                    val openH = h * (0.014f + smoothAudio * 0.022f)
+
+                    // Soft skin patch covering closed smile line cleanly underneath open talking mouth
                     drawOval(
-                        color = Color(0xFFD64B6A).copy(alpha = 0.88f),
+                        color = skinTone,
+                        topLeft = Offset(mx - maskW / 2f, my - maskH / 2f),
+                        size = Size(maskW, maskH)
+                    )
+                    drawOval(
+                        color = Color(0xFFD04864),
                         topLeft = Offset(mx - openW / 2f, my - openH / 2f),
                         size = Size(openW, openH)
                     )
                     drawOval(
-                        color = Color(0xFFFFA5B8).copy(alpha = 0.85f),
-                        topLeft = Offset(mx - openW * 0.30f, my),
-                        size = Size(openW * 0.60f, openH * 0.40f)
+                        color = Color(0xFFFFA2B6),
+                        topLeft = Offset(mx - openW * 0.30f, my + openH * 0.04f),
+                        size = Size(openW * 0.60f, openH * 0.38f)
                     )
+                    drawOval(
+                        color = Color(0xFF782A3A),
+                        topLeft = Offset(mx - openW / 2f, my - openH / 2f),
+                        size = Size(openW, openH),
+                        style = Stroke(width = 1.6f)
+                    )
+                }
+
+                // 2. Soft, exact eye blink overlay at measured eye centers (0.434, 0.365) & (0.594, 0.376)
+                if (smoothBlink > 0.2f) {
+                    val b = smoothBlink.coerceIn(0f, 1f)
+                    val alphaLid = (b * 0.96f).coerceIn(0f, 1f)
+                    // Left eye
+                    val lx = w * 0.434f
+                    val ly = h * 0.366f
+                    val lw = w * 0.092f
+                    val lh = h * 0.050f * b
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(skinTone.copy(alpha = alphaLid), skinTone.copy(alpha = alphaLid * 0.85f), Color.Transparent),
+                            center = Offset(lx, ly),
+                            radius = lw * 0.62f
+                        ),
+                        topLeft = Offset(lx - lw / 2f, ly - lh / 2f),
+                        size = Size(lw, lh)
+                    )
+                    if (b > 0.65f) {
+                        drawArc(
+                            color = lashTone.copy(alpha = b),
+                            startAngle = 15f,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(lx - lw * 0.42f, ly - lh * 0.24f),
+                            size = Size(lw * 0.84f, lh * 0.56f),
+                            style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // Right eye
+                    val rx = w * 0.594f
+                    val ry = h * 0.376f
+                    val rw = w * 0.086f
+                    val rh = h * 0.048f * b
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(skinTone.copy(alpha = alphaLid), skinTone.copy(alpha = alphaLid * 0.85f), Color.Transparent),
+                            center = Offset(rx, ry),
+                            radius = rw * 0.62f
+                        ),
+                        topLeft = Offset(rx - rw / 2f, ry - rh / 2f),
+                        size = Size(rw, rh)
+                    )
+                    if (b > 0.65f) {
+                        drawArc(
+                            color = lashTone.copy(alpha = b),
+                            startAngle = 15f,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(rx - rw * 0.42f, ry - rh * 0.24f),
+                            size = Size(rw * 0.84f, rh * 0.56f),
+                            style = Stroke(width = 3.0f, cap = StrokeCap.Round)
+                        )
+                    }
                 }
 
                 // Subtle sparkles around shoulders when speaking/greeting

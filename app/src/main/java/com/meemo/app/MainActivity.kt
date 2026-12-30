@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.meemo.app.overlay.MeemoFloatingOrbService
 import com.meemo.app.ui.MeemoViewModel
 import com.meemo.app.ui.hud.MeemoHudScreen
 import com.meemo.app.ui.theme.MeemoTheme
@@ -60,7 +61,14 @@ class MainActivity : ComponentActivity() {
                     onDeleteMemory = viewModel::deleteMemory,
                     onClearAllMemories = viewModel::clearAllMemories,
                     onPauseOrResumeTapped = viewModel::onPauseOrResumeTapped,
-                    onMinimizeTapped = viewModel::onMinimizeTapped,
+                    onMinimizeTapped = {
+                        viewModel.onAppBackgrounded()
+                        if (MeemoFloatingOrbService.start(this)) {
+                            moveTaskToBack(true)
+                        } else {
+                            viewModel.onMinimizeTapped()
+                        }
+                    },
                     onEndSessionTapped = viewModel::onEndSessionTapped,
                     onAppBackgrounded = viewModel::onAppBackgrounded,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
@@ -73,5 +81,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        MeemoFloatingOrbService.stop(this)
     }
 }
