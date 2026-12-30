@@ -180,8 +180,11 @@ class VoiceOutputManager(
             applyConfigInternal()
         }
         onBadgeChanged(
-            if (cloudConfig.isCloudActive) "VOICE • ${cloudConfig.provider.label}"
-            else "VOICE • HD (${mood.label})"
+            if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
+                "VOICE • PHONE (${mood.label})"
+            } else {
+                "VOICE • ${cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }}"
+            }
         )
     }
 
@@ -190,21 +193,31 @@ class VoiceOutputManager(
         if (clean.isEmpty()) return
         stop()
 
-        if (cloudConfig.isCloudActive) {
-            onSpeakingChanged(true)
-            synthJob = scope.launch {
-                val res = cloudTts.synthesizeToTempFile(clean, cloudConfig, currentMood)
-                res.onSuccess { audioFile ->
-                    onBadgeChanged("VOICE • ${cloudConfig.provider.label}")
-                    playAudioFile(audioFile)
-                }.onFailure { err ->
-                    onError("Cloud voice fallback (${err.message ?: "error"}). Using Phone HD voice.")
-                    onBadgeChanged("VOICE • HD FALLBACK")
-                    speakWithAndroidHd(clean)
-                }
-            }
-        } else {
+        // Robotic Android TTS is ONLY used if the user EXPLICITLY chooses PHONE HD!
+        if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
             speakWithAndroidHd(clean)
+            return
+        }
+
+        if (!cloudConfig.isCloudActive) {
+            onSpeakingChanged(false)
+            onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} (KEY)")
+            onError("Paste Gemini API key to activate ${cloudConfig.voiceId.ifBlank { "Leda" }} human voice (robotic voice is disabled).")
+            return
+        }
+
+        onSpeakingChanged(true)
+        synthJob = scope.launch {
+            val res = cloudTts.synthesizeToTempFile(clean, cloudConfig, currentMood)
+            res.onSuccess { audioFile ->
+                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }}")
+                playAudioFile(audioFile)
+            }.onFailure { err ->
+                // Per user requirement: NEVER silently fall back to robotic Android TTS!
+                onSpeakingChanged(false)
+                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} ERR")
+                onError("${cloudConfig.voiceId.ifBlank { "Leda" }} voice error: ${err.message ?: "network/quota"}. Robotic voice is disabled.")
+            }
         }
     }
 

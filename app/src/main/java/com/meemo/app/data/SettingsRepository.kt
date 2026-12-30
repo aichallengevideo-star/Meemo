@@ -53,6 +53,7 @@ class SettingsRepository(private val context: Context) {
         val CLOUD_TTS_MODEL = stringPreferencesKey("cloud_tts_model")
         val CLOUD_TTS_VOICE_ID = stringPreferencesKey("cloud_tts_voice_id")
         val CLOUD_TTS_API_KEY_ENC = stringPreferencesKey("cloud_tts_api_key_enc")
+        val USER_SELECTED_TTS_MANUALLY = booleanPreferencesKey("user_selected_tts_manually")
         val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
         val MUTE_MIC_BEEP = booleanPreferencesKey("mute_mic_beep")
         val AI_MODE = stringPreferencesKey("ai_mode")
@@ -82,14 +83,33 @@ class SettingsRepository(private val context: Context) {
             VoiceMood.entries.firstOrNull { it.name == raw }
         } ?: VoiceMood.SOFT_WARM
 
-        val ttsProvider = prefs[Keys.CLOUD_TTS_PROVIDER]?.let { raw ->
+        val manuallySelectedTts = prefs[Keys.USER_SELECTED_TTS_MANUALLY] ?: false
+        val rawTtsProvider = prefs[Keys.CLOUD_TTS_PROVIDER]?.let { raw ->
             CloudTtsProvider.entries.firstOrNull { it.name == raw }
-        } ?: CloudTtsProvider.SYSTEM_HD
-        val ttsBase = prefs[Keys.CLOUD_TTS_BASE_URL] ?: CloudTtsProvider.ELEVENLABS.defaultBaseUrl
-        val ttsModel = prefs[Keys.CLOUD_TTS_MODEL] ?: CloudTtsProvider.ELEVENLABS.defaultModel
-        val ttsVoiceId = prefs[Keys.CLOUD_TTS_VOICE_ID] ?: CloudTtsProvider.ELEVENLABS.defaultVoiceId
+        }
+        // Per user preference: Leda (Gemini human female voice) stays PRIMARY until user explicitly picks another voice!
+        val ttsProvider = if (!manuallySelectedTts || rawTtsProvider == null) {
+            CloudTtsProvider.GEMINI_TTS
+        } else {
+            rawTtsProvider
+        }
+        val ttsBase = prefs[Keys.CLOUD_TTS_BASE_URL] ?: CloudTtsProvider.GEMINI_TTS.defaultBaseUrl
+        val ttsModel = prefs[Keys.CLOUD_TTS_MODEL] ?: CloudTtsProvider.GEMINI_TTS.defaultModel
+        val ttsVoiceId = if (!manuallySelectedTts) {
+            "Leda"
+        } else {
+            prefs[Keys.CLOUD_TTS_VOICE_ID] ?: "Leda"
+        }
         val encTtsKey = prefs[Keys.CLOUD_TTS_API_KEY_ENC].orEmpty()
-        val ttsApiKey = if (encTtsKey.isNotEmpty()) SecureKeyStore.decrypt(encTtsKey) else ""
+        val storedTtsKey = if (encTtsKey.isNotEmpty()) SecureKeyStore.decrypt(encTtsKey) else ""
+        // Auto-reuse saved Gemini AI Brain key for Leda voice so user never has to paste it twice!
+        val effectiveTtsKey = if (storedTtsKey.isNotBlank()) {
+            storedTtsKey
+        } else if (ttsProvider == CloudTtsProvider.GEMINI_TTS && preset == AiProviderPreset.GEMINI) {
+            apiKey
+        } else {
+            ""
+        }
 
         PersistedSettings(
             preferredName = prefs[Keys.PREFERRED_NAME].orEmpty(),
@@ -105,7 +125,7 @@ class SettingsRepository(private val context: Context) {
                 baseUrl = ttsBase,
                 model = ttsModel,
                 voiceId = ttsVoiceId,
-                apiKey = ttsApiKey
+                apiKey = effectiveTtsKey
             ),
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             muteMicBeep = prefs[Keys.MUTE_MIC_BEEP] ?: true,
@@ -165,6 +185,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun saveCloudTtsConfig(config: CloudTtsConfig) {
         val enc = if (config.apiKey.isNotBlank()) SecureKeyStore.encrypt(config.apiKey.trim()) else ""
         context.meemoDataStore.edit { prefs ->
+            prefs[Keys.USER_SELECTED_TTS_MANUALLY] = true
             prefs[Keys.CLOUD_TTS_PROVIDER] = config.provider.name
             prefs[Keys.CLOUD_TTS_BASE_URL] = config.baseUrl.trim()
             prefs[Keys.CLOUD_TTS_MODEL] = config.model.trim()

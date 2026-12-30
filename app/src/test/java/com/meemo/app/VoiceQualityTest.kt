@@ -65,4 +65,17 @@ class VoiceQualityTest {
         assertTrue(prompt.contains("soft"))
         assertTrue(prompt.contains("Hello Sanjay!"))
     }
+
+    @Test
+    fun defaultCloudTts_isLedaPrimary() {
+        val cfg = com.meemo.app.core.CloudTtsConfig()
+        assertEquals(com.meemo.app.core.CloudTtsProvider.GEMINI_TTS, cfg.provider)
+        assertEquals("Leda", cfg.voiceId)
+    }
+
+    @Test
+    fun extractGeminiText_parsesNativeGenerateContentResponse() {
+        val resp = """{"candidates":[{"content":{"parts":[{"text":"नमस्ते संजय! आज मौसम बढ़िया है।"}]}}]}"""
+        assertEquals("नमस्ते संजय! आज मौसम बढ़िया है।", com.meemo.app.ai.CloudOpenAiCompatProvider.extractGeminiText(resp))
+    }
 }

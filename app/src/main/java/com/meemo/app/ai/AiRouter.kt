@@ -71,7 +71,9 @@ class AiRouter(
             val words = listOf(
                 "ram", "rom", "storage", "disk space", "cpu", "processor",
                 "battery", "charge", "charging", "temp", "uptime", "system status",
-                "what time", "time now", "kitne baje", "what date", "today's date"
+                "what time", "time now", "kitne baje", "what date", "today's date",
+                "कितना समय", "समय", "बजे", "टाइम", "तारीख", "आज क्या",
+                "रैम", "स्टोरेज", "बैटरी", "प्रोसेसर", "स्टेटस"
             )
             return words.any { q.contains(it) }
         }

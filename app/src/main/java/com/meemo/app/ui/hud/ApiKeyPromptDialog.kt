@@ -106,7 +106,7 @@ fun ApiKeyPromptDialog(
     var selectedProvider by remember(dialogState) { mutableStateOf(dialogState.defaultProvider) }
     var keyInput by remember(dialogState) { mutableStateOf("") }
     var useForVoiceToo by remember(dialogState) { mutableStateOf(true) }
-    var selectedGeminiVoice by remember { mutableStateOf("Aoede") }
+    var selectedGeminiVoice by remember { mutableStateOf("Leda") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val shape = CutCornerShape(topStart = 16.dp, bottomEnd = 16.dp)

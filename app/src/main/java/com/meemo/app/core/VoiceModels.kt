@@ -71,8 +71,8 @@ enum class CloudTtsProvider(
         label = "GEMINI (FREE)",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
         defaultModel = "gemini-2.5-flash-preview-tts",
-        defaultVoiceId = "Aoede",
-        hint = "FREE human-like female voice from aistudio.google.com! Supports English & Hinglish naturally."
+        defaultVoiceId = "Leda",
+        hint = "Primary human female voice 'Leda' (soft & youthful) — supports Hindi & English naturally!"
     ),
     ELEVENLABS(
         label = "ELEVENLABS",
@@ -93,17 +93,17 @@ enum class CloudTtsProvider(
 data class GeminiFemaleVoice(val id: String, val label: String)
 
 val GEMINI_FEMALE_VOICES = listOf(
+    GeminiFemaleVoice("Leda", "Leda • Primary (Soft)"),
     GeminiFemaleVoice("Aoede", "Aoede • Sweet"),
-    GeminiFemaleVoice("Leda", "Leda • Soft"),
     GeminiFemaleVoice("Kore", "Kore • Warm"),
     GeminiFemaleVoice("Zephyr", "Zephyr • Energetic")
 )
 
 data class CloudTtsConfig(
-    val provider: CloudTtsProvider = CloudTtsProvider.SYSTEM_HD,
+    val provider: CloudTtsProvider = CloudTtsProvider.GEMINI_TTS,
     val baseUrl: String = CloudTtsProvider.GEMINI_TTS.defaultBaseUrl,
     val model: String = CloudTtsProvider.GEMINI_TTS.defaultModel,
-    val voiceId: String = CloudTtsProvider.GEMINI_TTS.defaultVoiceId,
+    val voiceId: String = "Leda",
     val apiKey: String = ""
 ) {
     val isCloudActive: Boolean

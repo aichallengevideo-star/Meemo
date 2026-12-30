@@ -124,8 +124,7 @@ class VoiceInputManager(
         if (beepMuted) return
         val targets = intArrayOf(
             AudioManager.STREAM_NOTIFICATION,
-            AudioManager.STREAM_SYSTEM,
-            AudioManager.STREAM_MUSIC
+            AudioManager.STREAM_SYSTEM
         )
         mutedStreams.clear()
         savedVolumes.clear()
