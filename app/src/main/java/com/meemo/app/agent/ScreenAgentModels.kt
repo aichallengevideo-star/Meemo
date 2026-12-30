@@ -155,8 +155,13 @@ object ScreenCommandParser {
             if (dx != 0f || dy != 0f) return CursorCommand.Move(dx, dy)
         }
 
-        // 4. Direct click / tap at current cursor position
-        if (matchesAny(lower, "click", "tap", "click karo", "tap karo", "yahan click", "yahan dabao", "dabao", "क्लिक", "क्लिक करो", "टैप", "दबाओ", "यहां दबाओ")) {
+        // 4. Direct click / tap at current cursor position (exact phrase only so "Search par click karo" isn't eaten!)
+        val exactClickSet = setOf(
+            "click", "tap", "click karo", "tap karo", "yahan click", "yahan click karo",
+            "yahan tap", "yahan tap karo", "yahan dabao", "dabao", "click here", "tap here",
+            "क्लिक", "क्लिक करो", "टैप", "टैप करो", "दबाओ", "यहां दबाओ", "यहाँ दबाओ", "यहाँ क्लिक करो"
+        )
+        if (lower in exactClickSet) {
             return CursorCommand.ClickAtCursor
         }
 
