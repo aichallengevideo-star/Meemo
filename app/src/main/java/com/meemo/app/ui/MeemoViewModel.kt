@@ -25,6 +25,7 @@ import com.meemo.app.data.MemoryHelper
 import com.meemo.app.data.SettingsRepository
 import com.meemo.app.ui.hud.ApiKeyDialogState
 import com.meemo.app.ui.hud.QuickKeyProvider
+import com.meemo.app.voice.SilentVoiceCapture
 import com.meemo.app.voice.SystemSoundEffects
 import com.meemo.app.voice.VoiceInputManager
 import com.meemo.app.voice.VoiceOutputManager
@@ -47,6 +48,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private val memoryStore = MeemoMemoryStore(appContext)
     private val telemetryMonitor = DeviceTelemetryMonitor(appContext)
     private val aiRouter = AiRouter()
+    private val silentMic = SilentVoiceCapture()
 
     private val _uiState = MutableStateFlow(HudUiState())
     val uiState: StateFlow<HudUiState> = _uiState.asStateFlow()
@@ -98,7 +100,10 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (!speaking) {
+                silentMic.setPaused(false)
                 maybeAutoRestartListening(delayMs = 420L)
+            } else {
+                silentMic.setPaused(true)
             }
         },
         onSpeakingPulse = { level ->
@@ -348,11 +353,27 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun geminiKeyOrEmpty(): String {
+        val st = _uiState.value
+        return when {
+            st.cloudTtsConfig.provider == CloudTtsProvider.GEMINI_TTS && st.cloudTtsConfig.apiKey.isNotBlank() -> st.cloudTtsConfig.apiKey
+            st.aiConfig.preset == AiProviderPreset.GEMINI && st.aiConfig.apiKey.isNotBlank() -> st.aiConfig.apiKey
+            else -> ""
+        }
+    }
+
     private fun maybeAutoRestartListening(delayMs: Long) {
         val st = _uiState.value
         if (!st.isContinuousSessionActive || !st.continuousListeningEnabled) return
         if (st.isSessionEnded || st.assistantState == AssistantState.PAUSED) return
         if (st.assistantState == AssistantState.THINKING || st.assistantState == AssistantState.SPEAKING) return
+
+        // If using SilentVoiceCapture (beep-free AudioRecord loop!), simply unpause — ZERO beep!
+        if (geminiKeyOrEmpty().isNotBlank()) {
+            silentMic.setPaused(false)
+            _uiState.update { it.copy(assistantState = AssistantState.LISTENING) }
+            return
+        }
 
         restartListenJob?.cancel()
         restartListenJob = viewModelScope.launch {
@@ -371,6 +392,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopContinuousSession(notice: String? = null) {
         restartListenJob?.cancel()
         consecutiveRetries = 0
+        silentMic.stop()
         voiceInput.cancel()
         _uiState.update {
             it.copy(
@@ -697,11 +719,44 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 isSessionEnded = false,
                 isGreetingWave = false,
                 isContinuousSessionActive = it.continuousListeningEnabled,
+                assistantState = AssistantState.LISTENING,
                 liveTranscript = "",
                 statusNotice = null
             )
         }
-        voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
+
+        // Prefer 100% BEEP-FREE SilentVoiceCapture (AudioRecord + Gemini audio transcription) when Gemini key exists!
+        if (geminiKeyOrEmpty().isNotBlank()) {
+            silentMic.startLoop(
+                apiKeyProvider = { geminiKeyOrEmpty() },
+                onRmsLevel = { level ->
+                    viewModelScope.launch {
+                        if (_uiState.value.assistantState == AssistantState.LISTENING) {
+                            _uiState.update { it.copy(audioLevel = level) }
+                        }
+                    }
+                },
+                onUtteranceCaptured = { transcript ->
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = transcript) }
+                        handleUserPrompt(transcript)
+                    }
+                },
+                onStatusError = { err ->
+                    viewModelScope.launch {
+                        _uiState.update {
+                            it.copy(
+                                statusNotice = err,
+                                isContinuousSessionActive = false,
+                                assistantState = AssistantState.IDLE
+                            )
+                        }
+                    }
+                }
+            )
+        } else {
+            voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
+        }
     }
 
     fun stopSpeaking() {
@@ -906,6 +961,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         restartListenJob?.cancel()
+        silentMic.stop()
         voiceInput.release()
         voiceOutput.release()
         memoryStore.close()

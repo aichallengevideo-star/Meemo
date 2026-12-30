@@ -77,7 +77,8 @@ class NeuralCloudTtsClient(private val context: Context) {
                     continue
                 }
                 if (code !in 200..299) {
-                    return Result.failure(RuntimeException("Leda TTS HTTP $code"))
+                    val detail = extractJsonErrorMessage(body)
+                    return Result.failure(RuntimeException("Leda HTTP $code${if (detail != null) ": $detail" else ""}"))
                 }
 
                 val b64 = VoiceProsody.extractGeminiAudioBase64(body)
@@ -167,6 +168,19 @@ class NeuralCloudTtsClient(private val context: Context) {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    private fun extractJsonErrorMessage(json: String): String? {
+        val key = "\"message\""
+        val idx = json.indexOf(key)
+        if (idx < 0) return null
+        var i = idx + key.length
+        while (i < json.length && (json[i] == ' ' || json[i] == ':' || json[i] == '\n' || json[i] == '\t')) i++
+        if (i >= json.length || json[i] != '"') return null
+        i++
+        val end = json.indexOf('"', i)
+        if (end <= i) return null
+        return json.substring(i, end).take(90)
     }
 
     private data class Quad(val url: String, val body: String, val headerName: String, val headerVal: String)

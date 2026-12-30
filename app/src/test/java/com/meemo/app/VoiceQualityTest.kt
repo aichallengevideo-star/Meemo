@@ -60,10 +60,9 @@ class VoiceQualityTest {
     }
 
     @Test
-    fun buildGeminiTtsPrompt_includesEmotionStyle() {
-        val prompt = VoiceProsody.buildGeminiTtsPrompt("Hello Sanjay!", VoiceMood.SOFT_WARM)
-        assertTrue(prompt.contains("soft"))
-        assertTrue(prompt.contains("Hello Sanjay!"))
+    fun buildGeminiTtsPrompt_returnsCleanTranscriptWithoutMetaInstructions() {
+        val prompt = VoiceProsody.buildGeminiTtsPrompt("**Hello Sanjay!**  How are you?", VoiceMood.SOFT_WARM)
+        assertEquals("Hello Sanjay! How are you?", prompt)
     }
 
     @Test

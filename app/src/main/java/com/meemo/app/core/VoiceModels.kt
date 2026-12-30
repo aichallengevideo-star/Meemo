@@ -161,9 +161,16 @@ object VoiceProsody {
         return result
     }
 
+    /**
+     * Gemini dedicated TTS models (`-tts`) strictly expect a clean transcript only!
+     * Sending meta-instructions like "Speak softly..." triggers HTTP 400
+     * ("Model tried to generate text, but it should only be used for TTS").
+     */
     fun buildGeminiTtsPrompt(text: String, mood: VoiceMood): String {
-        val clean = text.replace(Regex("[*_`#~]"), "").trim()
-        return "${mood.stylePrompt}: $clean"
+        return text
+            .replace(Regex("[*_`#~]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     /**
