@@ -14,8 +14,8 @@ android {
         applicationId = "com.meemo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.0.1-background-fix"
+        versionCode = 17
+        versionName = "1.0.2-zero-beep"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -310,18 +310,19 @@ class SilentVoiceCapture {
                         calCount++
                     }
                 }
-                var noiseFloor = if (calCount > 0) (calSum / calCount).coerceIn(110.0, 1800.0) else 260.0
+                var noiseFloor = if (calCount > 0) (calSum / calCount).coerceIn(140.0, 2200.0) else 320.0
                 var consecutiveLoud = 0
 
                 while (isAlive()) {
                     val read = recorder?.read(buffer, 0, buffer.size) ?: break
                     if (read <= 0) continue
                     val rms = computeRms(buffer, read)
-                    val startThreshold = (noiseFloor * 2.85).coerceAtLeast(noiseFloor + 540.0).coerceIn(760.0, 3800.0)
-                    onRmsLevel(((rms - noiseFloor) / (startThreshold * 1.65)).toFloat().coerceIn(0f, 1f))
+                    // Strict voice-only gate so fans/taps/rustle NEVER false-trigger SpeechRecognizer's beep!
+                    val startThreshold = (noiseFloor * 4.0).coerceAtLeast(noiseFloor + 1100.0).coerceIn(1650.0, 5200.0)
+                    onRmsLevel(((rms - noiseFloor) / (startThreshold * 1.45)).toFloat().coerceIn(0f, 1f))
                     if (rms > startThreshold) {
                         consecutiveLoud++
-                        if (consecutiveLoud >= 2) {
+                        if (consecutiveLoud >= 4) {
                             onRmsLevel(0f)
                             try { recorder?.stop() } catch (_: Exception) {}
                             try { recorder?.release() } catch (_: Exception) {}
@@ -331,7 +332,7 @@ class SilentVoiceCapture {
                         }
                     } else {
                         consecutiveLoud = 0
-                        noiseFloor = (noiseFloor * 0.94 + rms * 0.06).coerceIn(110.0, 1800.0)
+                        noiseFloor = (noiseFloor * 0.94 + rms * 0.06).coerceIn(140.0, 2200.0)
                     }
                 }
             } catch (_: SecurityException) {

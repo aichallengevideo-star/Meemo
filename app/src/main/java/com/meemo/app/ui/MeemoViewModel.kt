@@ -74,7 +74,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private var ollamaAutoChecked = false
     private var pendingActivationGreeting = false
     private var consecutiveRetries = 0
-    private val maxSilentRetries = 18
+    private val maxSilentRetries = 2
     @Volatile
     private var preferSystemSttUntilMs = 0L
     private var wasListeningBeforeBackground = false
@@ -162,12 +162,14 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         onError = { err, isRecoverable ->
             val current = _uiState.value
             if (isRecoverable && current.isContinuousSessionActive && current.continuousListeningEnabled) {
-                // Return to 0%-beep AudioRecord VAD gate instead of looping SpeechRecognizer & beeping!
+                // Hard-cap false-trigger retries so SpeechRecognizer NEVER loops and beeps endlessly!
                 consecutiveRetries++
                 if (consecutiveRetries <= maxSilentRetries) {
-                    maybeAutoRestartListening(delayMs = 480L)
+                    val coolDownMs = if (consecutiveRetries == 1) 4_500L else 10_000L
+                    _uiState.update { it.copy(statusNotice = "Quiet standby (no beep). Speak clearly or tap Mic.") }
+                    maybeAutoRestartListening(delayMs = coolDownMs)
                 } else {
-                    stopContinuousSession("Auto-listen paused. Tap Mic to resume.")
+                    stopContinuousSession("Standby (mic muted to prevent beeps). Tap Mic to speak.")
                 }
             } else {
                 _uiState.update {
