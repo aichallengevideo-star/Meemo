@@ -1,5 +1,6 @@
 package com.meemo.app.ui.hud
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -242,12 +243,22 @@ fun MeemoAnimeCharacterCanvas(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.meemo_char_idle),
-                contentDescription = "MEEMO Anime Companion",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            val targetDrawable = when (state) {
+                AssistantState.LISTENING, AssistantState.PAUSED, AssistantState.OFFLINE -> R.drawable.meemo_char_listening
+                else -> R.drawable.meemo_char_idle
+            }
+            Crossfade(
+                targetState = targetDrawable,
+                animationSpec = tween(durationMillis = 360),
+                label = "meemoPoseCrossfade"
+            ) { drawableRes ->
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = "MEEMO Anime Companion",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
