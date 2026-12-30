@@ -63,6 +63,7 @@ data class HudUiState(
     val isGreetingWave: Boolean = false,
     // First-run Permissions + Offline Voice Pack wizard
     val showSetupWizard: Boolean = false,
+    val showOllamaSetupDialog: Boolean = false,
     val allowOfflineFallbackOn429: Boolean = true
 ) {
     val greetingLine: String

@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity() {
                     onTestCursorGlide = viewModel::testCursorGlide,
                     onHideCursorOverlay = viewModel::hideCursorOverlay,
                     onUseOllamaPreset = viewModel::useOllamaLocalPreset,
+                    onOllamaModelReady = viewModel::activateOllamaModel,
+                    onDismissOllamaSetup = viewModel::dismissOllamaSetupDialog,
                     onDismissNotice = viewModel::dismissNotice
                 )
             }

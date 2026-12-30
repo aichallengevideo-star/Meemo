@@ -367,14 +367,11 @@ fun QuickSettingsSheet(
             }
 
             HudActionButton(
-                label = "1-Tap Local Ollama (127.0.0.1 • Free No-Key)",
+                label = "Ollama Local AI Auto-Setup (Free • No Key)",
                 accentColor = MeemoColors.SuccessTeal,
+                isActive = true,
                 onClick = {
-                    aiMode = AiMode.HYBRID
-                    aiPreset = AiProviderPreset.CUSTOM
-                    aiBaseUrl = "http://127.0.0.1:11434/v1"
-                    aiModel = "qwen2.5:1.5b"
-                    aiApiKey = ""
+                    onDismiss()
                     onUseOllamaPreset()
                 },
                 modifier = Modifier.fillMaxWidth()

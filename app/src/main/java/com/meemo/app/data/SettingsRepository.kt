@@ -32,6 +32,7 @@ data class PersistedSettings(
     val continuousListening: Boolean = true,
     val muteMicBeep: Boolean = true,
     val setupWizardDone: Boolean = false,
+    val ollamaPromptDismissed: Boolean = false,
     val allowOfflineFallbackOn429: Boolean = true,
     val aiConfig: AiConfig = AiConfig()
 )
@@ -59,6 +60,7 @@ class SettingsRepository(private val context: Context) {
         val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
         val MUTE_MIC_BEEP = booleanPreferencesKey("mute_mic_beep")
         val SETUP_WIZARD_DONE = booleanPreferencesKey("setup_wizard_done")
+        val OLLAMA_PROMPT_DISMISSED = booleanPreferencesKey("ollama_prompt_dismissed")
         val ALLOW_OFFLINE_FALLBACK_429 = booleanPreferencesKey("allow_offline_fallback_429")
         val AI_MODE = stringPreferencesKey("ai_mode")
         val AI_PRESET = stringPreferencesKey("ai_preset")
@@ -142,6 +144,7 @@ class SettingsRepository(private val context: Context) {
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             muteMicBeep = prefs[Keys.MUTE_MIC_BEEP] ?: true,
             setupWizardDone = prefs[Keys.SETUP_WIZARD_DONE] ?: false,
+            ollamaPromptDismissed = prefs[Keys.OLLAMA_PROMPT_DISMISSED] ?: false,
             allowOfflineFallbackOn429 = prefs[Keys.ALLOW_OFFLINE_FALLBACK_429] ?: true,
             aiConfig = AiConfig(
                 mode = mode,
@@ -227,6 +230,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSetupWizardDone(done: Boolean) {
         context.meemoDataStore.edit { prefs -> prefs[Keys.SETUP_WIZARD_DONE] = done }
+    }
+
+    suspend fun setOllamaPromptDismissed(dismissed: Boolean) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.OLLAMA_PROMPT_DISMISSED] = dismissed }
     }
 
     suspend fun setAllowOfflineFallbackOn429(enabled: Boolean) {

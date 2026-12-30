@@ -15,6 +15,7 @@ import com.meemo.app.ai.AiMode
 import com.meemo.app.ai.AiProviderPreset
 import com.meemo.app.ai.AiResult
 import com.meemo.app.ai.AiRouter
+import com.meemo.app.ai.OllamaHelper
 import com.meemo.app.core.AssistantState
 import com.meemo.app.core.ChatMessage
 import com.meemo.app.core.ChatSender
@@ -69,6 +70,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private var restartListenJob: Job? = null
     private var activePromptJob: Job? = null
     private var bootStarted = false
+    private var ollamaAutoChecked = false
     private var pendingActivationGreeting = false
     private var consecutiveRetries = 0
     private val maxSilentRetries = 18
@@ -220,6 +222,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _uiState.update { current ->
                     val autoShowWizard = saved.hasCompletedOnboarding && !saved.setupWizardDone
+                    if (saved.hasCompletedOnboarding && saved.setupWizardDone && !saved.ollamaPromptDismissed &&
+                        !saved.aiConfig.isCloudConfigured && !ollamaAutoChecked
+                    ) {
+                        ollamaAutoChecked = true
+                        checkOllamaOnStartup()
+                    }
                     current.copy(
                         isLoadingPrefs = false,
                         preferredName = saved.preferredName,
@@ -1362,20 +1370,51 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusNotice = "Cursor hidden.") }
     }
 
-    fun useOllamaLocalPreset() {
-        val ollama = AiConfig(
+    fun openOllamaSetupDialog() {
+        _uiState.update { it.copy(showOllamaSetupDialog = true) }
+    }
+
+    fun dismissOllamaSetupDialog() {
+        viewModelScope.launch {
+            settingsRepository.setOllamaPromptDismissed(true)
+            _uiState.update { it.copy(showOllamaSetupDialog = false) }
+        }
+    }
+
+    fun activateOllamaModel(modelTag: String) {
+        val cfg = AiConfig(
             mode = AiMode.HYBRID,
             preset = AiProviderPreset.CUSTOM,
-            baseUrl = "http://127.0.0.1:11434/v1",
-            model = "qwen2.5:1.5b",
+            baseUrl = OllamaHelper.DEFAULT_OPENAI_URL,
+            model = modelTag.trim().ifEmpty { "qwen2.5:1.5b" },
             apiKey = ""
         )
         viewModelScope.launch {
-            settingsRepository.saveAiConfig(ollama)
+            settingsRepository.saveAiConfig(cfg)
+            settingsRepository.setOllamaPromptDismissed(true)
             _uiState.update {
-                it.copy(statusNotice = "Ollama Local (127.0.0.1:11434 • qwen2.5:1.5b) configured — zero API key!")
+                it.copy(
+                    showOllamaSetupDialog = false,
+                    statusNotice = "✓ Ollama Local AI active: ${cfg.model} (zero API key!)"
+                )
             }
         }
+    }
+
+    private fun checkOllamaOnStartup() {
+        viewModelScope.launch {
+            val st = OllamaHelper.checkStatus()
+            if (st.isRunning && st.installedModels.isNotEmpty()) {
+                val best = st.installedModels.first()
+                activateOllamaModel(best)
+            } else {
+                _uiState.update { it.copy(showOllamaSetupDialog = true) }
+            }
+        }
+    }
+
+    fun useOllamaLocalPreset() {
+        openOllamaSetupDialog()
     }
 
     fun dismissNotice() {

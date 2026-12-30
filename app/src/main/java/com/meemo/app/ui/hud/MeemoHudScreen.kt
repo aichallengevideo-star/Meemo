@@ -73,6 +73,7 @@ import com.meemo.app.core.VoiceMood
 import com.meemo.app.data.MemoryCategory
 import com.meemo.app.ui.chat.ChatSheet
 import com.meemo.app.ui.memory.MemorySheet
+import com.meemo.app.ui.onboarding.OllamaSetupDialog
 import com.meemo.app.ui.onboarding.OnboardingNamePanel
 import com.meemo.app.ui.onboarding.PermissionsAndVoicePackDialog
 import com.meemo.app.ui.settings.QuickSettingsSheet
@@ -138,6 +139,8 @@ fun MeemoHudScreen(
     onTestCursorGlide: () -> Unit = {},
     onHideCursorOverlay: () -> Unit = {},
     onUseOllamaPreset: () -> Unit = {},
+    onOllamaModelReady: (String) -> Unit = {},
+    onDismissOllamaSetup: () -> Unit = {},
     onDismissNotice: () -> Unit
 ) {
     val context = LocalContext.current
@@ -669,6 +672,14 @@ fun MeemoHudScreen(
             onTestCursorGlide = onTestCursorGlide,
             onHideCursorOverlay = onHideCursorOverlay,
             onUseOllamaPreset = onUseOllamaPreset
+        )
+    }
+
+    if (uiState.showOllamaSetupDialog) {
+        OllamaSetupDialog(
+            totalRamBytes = uiState.telemetry.ramTotalBytes,
+            onModelReady = onOllamaModelReady,
+            onDismiss = onDismissOllamaSetup
         )
     }
 
