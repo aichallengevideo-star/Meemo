@@ -316,7 +316,9 @@ fun ApiKeyPromptDialog(
                         label = "Paste",
                         accentColor = MeemoColors.CyanElectric,
                         onClick = {
-                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            val pasted = clipboard.getText()?.text
+                                ?.let { com.meemo.app.data.SecureKeyStore.sanitizeApiKey(it) }
+                                .orEmpty()
                             if (pasted.isNotEmpty()) {
                                 keyInput = pasted
                                 errorMsg = null
@@ -372,7 +374,7 @@ fun ApiKeyPromptDialog(
                     accentColor = MeemoColors.CyanCore,
                     isActive = true,
                     onClick = {
-                        val clean = keyInput.trim()
+                        val clean = com.meemo.app.data.SecureKeyStore.sanitizeApiKey(keyInput)
                         if (clean.length < 10) {
                             errorMsg = "Please paste a valid API key."
                         } else {

@@ -35,8 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.meemo.app.ai.AiConfig
 import com.meemo.app.ai.AiMode
 import com.meemo.app.ai.AiProviderPreset
@@ -91,12 +95,14 @@ fun QuickSettingsSheet(
     var aiBaseUrl by remember(uiState.aiConfig.baseUrl) { mutableStateOf(uiState.aiConfig.baseUrl) }
     var aiModel by remember(uiState.aiConfig.model) { mutableStateOf(uiState.aiConfig.model) }
     var aiApiKey by remember(uiState.aiConfig.apiKey) { mutableStateOf(uiState.aiConfig.apiKey) }
+    var showAiKey by remember { mutableStateOf(false) }
 
     var ttsProvider by remember(uiState.cloudTtsConfig.provider) { mutableStateOf(uiState.cloudTtsConfig.provider) }
     var ttsBaseUrl by remember(uiState.cloudTtsConfig.baseUrl) { mutableStateOf(uiState.cloudTtsConfig.baseUrl) }
     var ttsModel by remember(uiState.cloudTtsConfig.model) { mutableStateOf(uiState.cloudTtsConfig.model) }
     var ttsVoiceId by remember(uiState.cloudTtsConfig.voiceId) { mutableStateOf(uiState.cloudTtsConfig.voiceId) }
     var ttsApiKey by remember(uiState.cloudTtsConfig.apiKey) { mutableStateOf(uiState.cloudTtsConfig.apiKey) }
+    var showTtsKey by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -254,10 +260,31 @@ fun QuickSettingsSheet(
                     onValueChange = { aiApiKey = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("API Key (optional for local proxy)") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(if (uiState.aiConfig.apiKey.isNotBlank()) "API Key (SAVED ✓)" else "API Key (optional for local proxy)") },
+                    visualTransformation = if (showAiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     colors = meemoFieldColors()
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (showAiKey) "HIDE KEY" else "SHOW KEY",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = MeemoColors.CyanCore,
+                        modifier = Modifier.clickable { showAiKey = !showAiKey }
+                    )
+                    if (uiState.aiConfig.apiKey.isNotBlank()) {
+                        Text(
+                            text = "SAVED ✓ (${uiState.aiConfig.apiKey.take(4)}•••${uiState.aiConfig.apiKey.takeLast(4)})",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = MeemoColors.SuccessTeal
+                        )
+                    }
+                }
             }
 
             Row(
@@ -346,7 +373,7 @@ fun QuickSettingsSheet(
             )
 
             if (ttsProvider == CloudTtsProvider.GEMINI_TTS) {
-                Text("Select Human Female Voice:", style = MaterialTheme.typography.bodyMedium)
+                Text("Select Human Female Voice (saves instantly):", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -356,7 +383,18 @@ fun QuickSettingsSheet(
                             label = gv.label,
                             selected = ttsVoiceId == gv.id,
                             accent = MeemoColors.AmberAccent,
-                            onClick = { ttsVoiceId = gv.id }
+                            onClick = {
+                                ttsVoiceId = gv.id
+                                onSaveCloudTtsConfig(
+                                    CloudTtsConfig(
+                                        provider = CloudTtsProvider.GEMINI_TTS,
+                                        baseUrl = ttsBaseUrl.ifBlank { CloudTtsProvider.GEMINI_TTS.defaultBaseUrl },
+                                        model = ttsModel.ifBlank { CloudTtsProvider.GEMINI_TTS.defaultModel },
+                                        voiceId = gv.id,
+                                        apiKey = ttsApiKey.ifBlank { if (aiPreset == AiProviderPreset.GEMINI) aiApiKey else "" }
+                                    )
+                                )
+                            }
                         )
                     }
                 }
@@ -384,7 +422,7 @@ fun QuickSettingsSheet(
                     onValueChange = { ttsVoiceId = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Voice ID (e.g. Sarah / nova)") },
+                    label = { Text("Voice ID (e.g. Leda / Aoede / Sarah / nova)") },
                     colors = meemoFieldColors()
                 )
                 OutlinedTextField(
@@ -392,10 +430,31 @@ fun QuickSettingsSheet(
                     onValueChange = { ttsApiKey = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("TTS API Key (encrypted locally)") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(if (uiState.cloudTtsConfig.apiKey.isNotBlank()) "TTS API Key (SAVED ✓)" else "TTS API Key (encrypted locally)") },
+                    visualTransformation = if (showTtsKey) VisualTransformation.None else PasswordVisualTransformation(),
                     colors = meemoFieldColors()
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (showTtsKey) "HIDE KEY" else "SHOW KEY",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = MeemoColors.CyanCore,
+                        modifier = Modifier.clickable { showTtsKey = !showTtsKey }
+                    )
+                    if (uiState.cloudTtsConfig.apiKey.isNotBlank()) {
+                        Text(
+                            text = "ACTIVE KEY ✓ (${uiState.cloudTtsConfig.apiKey.take(4)}•••${uiState.cloudTtsConfig.apiKey.takeLast(4)})",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = MeemoColors.SuccessTeal
+                        )
+                    }
+                }
             }
 
             Row(
@@ -419,24 +478,7 @@ fun QuickSettingsSheet(
                     },
                     modifier = Modifier.weight(1f)
                 )
-                if (ttsProvider == CloudTtsProvider.GEMINI_TTS) {
-                Text("Select Human Female Voice:", style = MaterialTheme.typography.bodyMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GEMINI_FEMALE_VOICES.forEach { gv ->
-                        PillChoice(
-                            label = gv.label,
-                            selected = ttsVoiceId == gv.id,
-                            accent = MeemoColors.AmberAccent,
-                            onClick = { ttsVoiceId = gv.id }
-                        )
-                    }
-                }
-            }
-
-            if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
+                if (ttsProvider != CloudTtsProvider.SYSTEM_HD) {
                     HudActionButton(
                         label = "Clear Key",
                         accentColor = MeemoColors.DangerCoral,
@@ -478,7 +520,7 @@ fun QuickSettingsSheet(
 
             if (uiState.availableVoices.isNotEmpty()) {
                 Text(
-                    text = "Phone HD Voices (best neural ranked first):",
+                    text = "Phone HD Voices (tap any to hear preview & select):",
                     style = MaterialTheme.typography.labelSmall,
                     color = MeemoColors.TextSecondary
                 )

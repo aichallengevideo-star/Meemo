@@ -98,11 +98,19 @@ class SettingsRepository(private val context: Context) {
             rawTtsProvider
         }
         val ttsBase = prefs[Keys.CLOUD_TTS_BASE_URL] ?: CloudTtsProvider.GEMINI_TTS.defaultBaseUrl
-        val ttsModel = prefs[Keys.CLOUD_TTS_MODEL] ?: CloudTtsProvider.GEMINI_TTS.defaultModel
+        val rawTtsModel = prefs[Keys.CLOUD_TTS_MODEL] ?: CloudTtsProvider.GEMINI_TTS.defaultModel
+        // Auto-migrate stale legacy TTS model IDs to active Gemini TTS preview model
+        val ttsModel = if (ttsProvider == CloudTtsProvider.GEMINI_TTS &&
+            (rawTtsModel.isBlank() || rawTtsModel == "gemini-2.5-flash-tts")
+        ) {
+            CloudTtsProvider.GEMINI_TTS.defaultModel
+        } else {
+            rawTtsModel
+        }
         val ttsVoiceId = if (!manuallySelectedTts) {
             "Leda"
         } else {
-            prefs[Keys.CLOUD_TTS_VOICE_ID] ?: "Leda"
+            prefs[Keys.CLOUD_TTS_VOICE_ID]?.ifBlank { "Leda" } ?: "Leda"
         }
         val encTtsKey = prefs[Keys.CLOUD_TTS_API_KEY_ENC].orEmpty()
         val storedTtsKey = if (encTtsKey.isNotEmpty()) SecureKeyStore.decrypt(encTtsKey) else ""
@@ -189,16 +197,17 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun saveCloudTtsConfig(config: CloudTtsConfig) {
-        val enc = if (config.apiKey.isNotBlank()) SecureKeyStore.encrypt(config.apiKey.trim()) else ""
+        val cleanKey = SecureKeyStore.sanitizeApiKey(config.apiKey)
+        val enc = if (cleanKey.isNotEmpty()) SecureKeyStore.encrypt(cleanKey) else ""
         context.meemoDataStore.edit { prefs ->
             prefs[Keys.USER_SELECTED_TTS_MANUALLY] = true
             prefs[Keys.CLOUD_TTS_PROVIDER] = config.provider.name
             prefs[Keys.CLOUD_TTS_BASE_URL] = config.baseUrl.trim()
             prefs[Keys.CLOUD_TTS_MODEL] = config.model.trim()
             prefs[Keys.CLOUD_TTS_VOICE_ID] = config.voiceId.trim()
-            if (enc.isNotEmpty()) {
+            if (cleanKey.isNotEmpty() && enc.isNotEmpty()) {
                 prefs[Keys.CLOUD_TTS_API_KEY_ENC] = enc
-            } else {
+            } else if (cleanKey.isEmpty()) {
                 prefs.remove(Keys.CLOUD_TTS_API_KEY_ENC)
             }
         }
@@ -225,15 +234,16 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun saveAiConfig(config: AiConfig) {
-        val encrypted = if (config.apiKey.isNotBlank()) SecureKeyStore.encrypt(config.apiKey.trim()) else ""
+        val cleanKey = SecureKeyStore.sanitizeApiKey(config.apiKey)
+        val encrypted = if (cleanKey.isNotEmpty()) SecureKeyStore.encrypt(cleanKey) else ""
         context.meemoDataStore.edit { prefs ->
             prefs[Keys.AI_MODE] = config.mode.name
             prefs[Keys.AI_PRESET] = config.preset.name
             prefs[Keys.AI_BASE_URL] = config.baseUrl.trim()
             prefs[Keys.AI_MODEL] = config.model.trim()
-            if (encrypted.isNotEmpty()) {
+            if (cleanKey.isNotEmpty() && encrypted.isNotEmpty()) {
                 prefs[Keys.AI_API_KEY_ENC] = encrypted
-            } else {
+            } else if (cleanKey.isEmpty()) {
                 prefs.remove(Keys.AI_API_KEY_ENC)
             }
         }

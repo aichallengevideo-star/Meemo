@@ -202,7 +202,7 @@ class VoiceOutputManager(
         )
     }
 
-    fun speak(text: String) {
+    fun speak(text: String, isExplicitTest: Boolean = false) {
         val clean = VoiceProsody.sanitizeForSpeech(text)
         if (clean.isEmpty()) {
             onSpeakingChanged(false)
@@ -211,44 +211,73 @@ class VoiceOutputManager(
         stop()
 
         if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
+            if (isExplicitTest) {
+                val label = cachedVoices.firstOrNull { it.name == selectedVoiceName }?.name ?: "Phone Default"
+                onBadgeChanged("VOICE • PHONE HD")
+                onError("▶ Testing Phone voice: $label")
+            }
             speakWithAndroidHd(clean)
             return
         }
 
         if (!cloudConfig.isCloudActive) {
-            if (fallbackToOfflineOnQuota && isReady) {
+            val wanted = cloudConfig.voiceId.ifBlank { "Leda" }
+            if (fallbackToOfflineOnQuota && isReady && !isExplicitTest) {
                 onBadgeChanged("VOICE • OFFLINE PACK")
                 speakWithAndroidHd(clean)
             } else {
                 onSpeakingChanged(false)
-                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} (KEY)")
-                onError("Gemini key set karein ya Offline Voice Pack download karein.")
+                onBadgeChanged("VOICE • $wanted (KEY)")
+                onError("$wanted ke liye valid Gemini API key save karein (ya Phone HD voice select karein).")
             }
             return
         }
 
         onSpeakingChanged(true)
         synthJob = scope.launch {
+            val wanted = cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }
             val res = cloudTts.synthesizeToTempFile(clean, cloudConfig, currentMood)
             res.onSuccess { audioFile ->
-                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }}")
+                onBadgeChanged("VOICE • $wanted")
+                if (isExplicitTest) {
+                    onError("✓ $wanted voice playing!")
+                }
                 playAudioFile(audioFile)
             }.onFailure { err ->
                 val msg = err.message.orEmpty()
-                val isTransientOrQuota = msg.contains("429") || msg.contains("404") ||
-                    msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504") ||
-                    msg.contains("quota", true) || msg.contains("UnknownHost", true) ||
-                    msg.contains("Timeout", true) || msg.contains("ConnectException", true)
-                if (fallbackToOfflineOnQuota && isReady && isTransientOrQuota) {
+                val isBadKey = msg.contains("Invalid", true) || msg.contains("401") || msg.contains("403")
+                val isTransientOrQuota = !isBadKey && (
+                    msg.contains("429") || msg.contains("404") ||
+                        msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504") ||
+                        msg.contains("quota", true) || msg.contains("UnknownHost", true) ||
+                        msg.contains("Timeout", true) || msg.contains("ConnectException", true)
+                    )
+                if (isExplicitTest) {
+                    // Always tell user honestly WHY the requested voice didn't play!
+                    onError("⚠ $wanted failed: $msg")
+                }
+                if (fallbackToOfflineOnQuota && isReady && isTransientOrQuota && !isExplicitTest) {
                     onBadgeChanged("VOICE • FEMALE OFFLINE")
                     speakWithAndroidHd(clean)
                 } else {
                     onSpeakingChanged(false)
-                    onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} ERR")
-                    onError("${cloudConfig.voiceId.ifBlank { "Leda" }} error: $msg")
+                    onBadgeChanged("VOICE • $wanted ERR")
+                    if (!isExplicitTest) {
+                        onError("$wanted error: $msg")
+                    }
                 }
             }
         }
+    }
+
+    fun previewAndroidVoice(voiceName: String, sampleText: String) {
+        selectedVoiceName = voiceName
+        stop()
+        if (!isReady) {
+            onError("Phone TTS engine abhi ready nahi hua.")
+            return
+        }
+        speakWithAndroidHd(VoiceProsody.sanitizeForSpeech(sampleText))
     }
 
     private fun checkMediaVolume(): Boolean {
@@ -418,8 +447,8 @@ class VoiceOutputManager(
     private fun applyConfigInternal() {
         val engine = tts ?: return
         engine.setSpeechRate(speechRate)
-        // Gently elevate pitch (+0.07) when using offline fallback so Hindi/English voices stay soft & feminine!
-        engine.setPitch(pitch.coerceAtLeast(1.12f))
+        // Respect user's selected pitch & mood preset so voice changes are genuinely audible!
+        engine.setPitch(pitch.coerceIn(0.82f, 1.35f))
 
         val chosen = if (selectedVoiceName.isNotBlank()) {
             cachedVoices.firstOrNull { it.name == selectedVoiceName }

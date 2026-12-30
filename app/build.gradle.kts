@@ -14,8 +14,8 @@ android {
         applicationId = "com.meemo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.8.0-phase7-live"
+        versionCode = 13
+        versionName = "0.8.1-voice-fix"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -186,11 +186,12 @@ object VoiceProsody {
     }
 
     /**
-     * Extracts base64 audio bytes from Gemini `inlineData.data` JSON response without org.json.
+     * Extracts base64 audio bytes from Gemini `inlineData.data` or `inline_data.data` JSON response.
      */
     fun extractGeminiAudioBase64(json: String): String? {
-        val inlineIdx = json.indexOf("\"inlineData\"")
-        if (inlineIdx < 0) return null
+        val inlineIdx = listOf(json.indexOf("\"inlineData\""), json.indexOf("\"inline_data\""))
+            .filter { it >= 0 }
+            .minOrNull() ?: return null
         val dataKey = "\"data\""
         val keyIdx = json.indexOf(dataKey, inlineIdx)
         if (keyIdx < 0) return null
@@ -203,6 +204,15 @@ object VoiceProsody {
         val endIdx = json.indexOf('"', i)
         if (endIdx <= i) return null
         return json.substring(i, endIdx)
+    }
+
+    /**
+     * Parses PCM sample rate from Gemini mimeType like `audio/L16;codec=pcm;rate=24000`.
+     */
+    fun extractSampleRateFromMime(json: String, fallbackRate: Int = 24_000): Int {
+        val m = Regex("rate=(\\d{4,6})").find(json)
+        val parsed = m?.groupValues?.get(1)?.toIntOrNull()
+        return if (parsed != null && parsed in 8000..48000) parsed else fallbackRate
     }
 
     /**

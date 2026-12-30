@@ -24,6 +24,7 @@ import com.meemo.app.core.VoiceMood
 import com.meemo.app.data.MeemoMemoryStore
 import com.meemo.app.data.MemoryCategory
 import com.meemo.app.data.MemoryHelper
+import com.meemo.app.data.SecureKeyStore
 import com.meemo.app.data.SettingsRepository
 import com.meemo.app.ui.hud.ApiKeyDialogState
 import com.meemo.app.ui.hud.QuickKeyProvider
@@ -661,7 +662,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTtsVoice(voiceName: String) {
-        viewModelScope.launch { settingsRepository.setTtsVoice(voiceName) }
+        viewModelScope.launch {
+            settingsRepository.setTtsVoice(voiceName)
+            val name = _uiState.value.preferredName.ifBlank { "Sir" }
+            _uiState.update { it.copy(statusNotice = "▶ Previewing phone voice: $voiceName") }
+            voiceOutput.previewAndroidVoice(voiceName, "नमस्ते $name! मैं MEEMO हूँ।")
+        }
     }
 
     fun setTtsRate(rate: Float) {
@@ -680,9 +686,26 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveCloudTtsConfig(config: CloudTtsConfig) {
+        val clean = config.copy(apiKey = SecureKeyStore.sanitizeApiKey(config.apiKey))
         viewModelScope.launch {
-            settingsRepository.saveCloudTtsConfig(config)
-            _uiState.update { it.copy(statusNotice = "Voice engine set to ${config.provider.label}.") }
+            settingsRepository.saveCloudTtsConfig(clean)
+            voiceOutput.updateConfig(
+                voiceName = _uiState.value.ttsVoiceName,
+                rate = _uiState.value.ttsRate,
+                pitchValue = _uiState.value.ttsPitch,
+                mood = _uiState.value.voiceMood,
+                cloudTtsConfig = clean,
+                allowOfflineFallbackOnQuota = _uiState.value.allowOfflineFallbackOn429
+            )
+            _uiState.update {
+                it.copy(
+                    statusNotice = if (clean.provider == CloudTtsProvider.SYSTEM_HD) {
+                        "Voice set to Phone HD / Offline Pack."
+                    } else {
+                        "Voice switched to ${clean.voiceId.ifBlank { clean.provider.label }}!"
+                    }
+                )
+            }
         }
     }
 
@@ -743,7 +766,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testVoice() {
         val name = _uiState.value.preferredName.ifBlank { "Sir" }
-        voiceOutput.speak("नमस्ते $name! मैं MEEMO हूँ। अब बताइए, मेरी आवाज़ आपको कैसी लग रही है?")
+        val wanted = _uiState.value.cloudTtsConfig.voiceId.ifBlank { _uiState.value.cloudTtsConfig.provider.label }
+        _uiState.update { it.copy(statusNotice = "Testing voice: $wanted...") }
+        voiceOutput.speak(
+            "नमस्ते $name! मैं MEEMO हूँ। अब बताइए, मेरी आवाज़ आपको कैसी लग रही है?",
+            isExplicitTest = true
+        )
     }
 
     fun openQuickKeyDialog(
@@ -776,7 +804,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         useForVoiceToo: Boolean,
         geminiVoiceId: String
     ) {
-        val apiKey = rawApiKey.trim()
+        val apiKey = SecureKeyStore.sanitizeApiKey(rawApiKey)
         val pendingRetry = _uiState.value.apiKeyDialog?.pendingPromptToRetry
         val testAfter = _uiState.value.apiKeyDialog?.testVoiceAfterSave ?: true
 
@@ -806,13 +834,14 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                             rate = _uiState.value.ttsRate,
                             pitchValue = _uiState.value.ttsPitch,
                             mood = _uiState.value.voiceMood,
-                            cloudTtsConfig = newTts
+                            cloudTtsConfig = newTts,
+                            allowOfflineFallbackOnQuota = _uiState.value.allowOfflineFallbackOn429
                         )
                     }
                     _uiState.update {
                         it.copy(
                             apiKeyDialog = null,
-                            statusNotice = if (useForVoiceToo) "Gemini AI + Human Female Voice ($geminiVoiceId) active!" else "Gemini AI active!"
+                            statusNotice = if (useForVoiceToo) "Key saved! Testing $geminiVoiceId voice..." else "Gemini AI key saved!"
                         )
                     }
                 }
@@ -830,30 +859,34 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         rate = _uiState.value.ttsRate,
                         pitchValue = _uiState.value.ttsPitch,
                         mood = _uiState.value.voiceMood,
-                        cloudTtsConfig = newTts
+                        cloudTtsConfig = newTts,
+                        allowOfflineFallbackOnQuota = _uiState.value.allowOfflineFallbackOn429
                     )
-                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "ElevenLabs voice active!") }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "ElevenLabs key saved! Testing voice...") }
                 }
                 QuickKeyProvider.GROQ_FREE -> {
                     settingsRepository.saveAiConfig(
                         AiConfig(AiMode.HYBRID, AiProviderPreset.GROQ, AiProviderPreset.GROQ.defaultBaseUrl, AiProviderPreset.GROQ.defaultModel, apiKey)
                     )
-                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "Groq AI active!") }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "Groq AI key saved!") }
                 }
                 QuickKeyProvider.OPENROUTER -> {
                     settingsRepository.saveAiConfig(
                         AiConfig(AiMode.HYBRID, AiProviderPreset.OPENROUTER, AiProviderPreset.OPENROUTER.defaultBaseUrl, AiProviderPreset.OPENROUTER.defaultModel, apiKey)
                     )
-                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "OpenRouter AI active!") }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "OpenRouter AI key saved!") }
                 }
             }
             if (!pendingRetry.isNullOrBlank()) {
                 delay(180L)
                 handleUserPrompt(pendingRetry)
             } else if (testAfter && (provider == QuickKeyProvider.ELEVENLABS || (provider == QuickKeyProvider.GEMINI_FREE && useForVoiceToo))) {
-                delay(180L)
+                delay(240L)
                 val name = _uiState.value.preferredName.ifBlank { "Sir" }
-                voiceOutput.speak("नमस्ते $name! अब मेरी नई प्यारी आवाज़ कैसी लग रही है?")
+                voiceOutput.speak(
+                    "नमस्ते $name! अब मेरी नई प्यारी आवाज़ कैसी लग रही है?",
+                    isExplicitTest = true
+                )
             }
         }
     }
@@ -1039,10 +1072,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     badge = result.sourceBadge
                     notice = result.reason
                     val needsKey = result.reason.contains("not configured", ignoreCase = true) ||
+                        result.reason.contains("API_KEY_INVALID", ignoreCase = true) ||
+                        result.reason.contains("invalid", ignoreCase = true) ||
                         result.reason.contains("HTTP 401", ignoreCase = true) ||
                         result.reason.contains("HTTP 403", ignoreCase = true)
                     if (needsKey && _uiState.value.apiKeyDialog == null) {
-                        val isAuthErr = result.reason.contains("401") || result.reason.contains("403")
+                        val isAuthErr = result.reason.contains("401") || result.reason.contains("403") || result.reason.contains("invalid", ignoreCase = true)
                         openQuickKeyDialog(
                             title = if (isAuthErr) "API Key Invalid / Expired" else "Paste API Key to Unlock AI & Voice",
                             reason = if (isAuthErr) "${result.reason} Paste a fresh key below." else "Paste a free Gemini key once for smart Hindi AI + natural female voice!",

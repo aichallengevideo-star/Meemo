@@ -84,4 +84,18 @@ class VoiceQualityTest {
         val maleHi = VoiceProsody.scoreVoice("hi-in-x-hib-local", "hi-IN", 400, false)
         assertTrue("Expected female hi-in-x-hia ($femaleHi) > male hi-in-x-hib ($maleHi)", femaleHi > maleHi)
     }
+
+    @Test
+    fun extractGeminiAudioBase64_supportsSnakeCaseAndSampleRate() {
+        val snakeJson = """{"candidates":[{"content":{"parts":[{"inline_data":{"mime_type":"audio/L16;codec=pcm;rate=16000","data":"YWJjZA=="}}]}}]}"""
+        assertEquals("YWJjZA==", VoiceProsody.extractGeminiAudioBase64(snakeJson))
+        assertEquals(16_000, VoiceProsody.extractSampleRateFromMime(snakeJson))
+        assertEquals(24_000, VoiceProsody.extractSampleRateFromMime("""{"mimeType":"audio/pcm"}"""))
+    }
+
+    @Test
+    fun sanitizeApiKey_stripsSpacesNewlinesZeroWidthAndQuotes() {
+        val messy = "  \"AIzaSy\u200BAbc123\nDef456\t\"  "
+        assertEquals("AIzaSyAbc123Def456", com.meemo.app.data.SecureKeyStore.sanitizeApiKey(messy))
+    }
 }

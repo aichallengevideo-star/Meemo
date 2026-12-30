@@ -2,6 +2,7 @@ package com.meemo.app.ai
 
 import com.meemo.app.core.DeviceTelemetry
 import com.meemo.app.core.TelemetryFormatter
+import com.meemo.app.data.SecureKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -163,7 +164,7 @@ class CloudOpenAiCompatProvider : AiProvider {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("x-goog-api-key", config.apiKey.trim())
+                    setRequestProperty("x-goog-api-key", SecureKeyStore.sanitizeApiKey(config.apiKey))
                 }
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
@@ -185,16 +186,24 @@ class CloudOpenAiCompatProvider : AiProvider {
                         lastError = "Gemini $model HTTP $code"
                         continue
                     }
+                    code == 400 && body.contains("API_KEY_INVALID", true) -> return AiResult.Fallback(
+                        text = "",
+                        sourceBadge = "GEMINI",
+                        reason = "API key invalid (Google HTTP 400 API_KEY_INVALID). Copy fresh key from AI Studio."
+                    )
                     code == 401 || code == 403 -> return AiResult.Fallback(
                         text = "",
                         sourceBadge = "GEMINI",
                         reason = "API key rejected (HTTP $code). Check Setup → AI Brain."
                     )
-                    else -> return AiResult.Fallback(
-                        text = "",
-                        sourceBadge = "GEMINI",
-                        reason = "Gemini error (HTTP $code)."
-                    )
+                    else -> {
+                        val detail = extractJsonStringField(body, "message")
+                        return AiResult.Fallback(
+                            text = "",
+                            sourceBadge = "GEMINI",
+                            reason = "Gemini error (HTTP $code)${if (!detail.isNullOrBlank()) ": ${detail.take(80)}" else "."}"
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 lastError = "Network (${e.javaClass.simpleName})"
