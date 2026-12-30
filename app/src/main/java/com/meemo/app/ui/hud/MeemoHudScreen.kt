@@ -634,8 +634,26 @@ fun MeemoHudScreen(
     }
 
     uiState.apiKeyDialog?.let { dlgState ->
+        val existingMap = buildMap {
+            if (uiState.aiConfig.preset == com.meemo.app.ai.AiProviderPreset.GEMINI && uiState.aiConfig.apiKey.isNotBlank()) {
+                put(QuickKeyProvider.GEMINI_FREE, uiState.aiConfig.apiKey)
+            } else if (uiState.cloudTtsConfig.provider == com.meemo.app.core.CloudTtsProvider.GEMINI_TTS && uiState.cloudTtsConfig.apiKey.isNotBlank()) {
+                put(QuickKeyProvider.GEMINI_FREE, uiState.cloudTtsConfig.apiKey)
+            }
+            if (uiState.cloudTtsConfig.provider == com.meemo.app.core.CloudTtsProvider.ELEVENLABS && uiState.cloudTtsConfig.apiKey.isNotBlank()) {
+                put(QuickKeyProvider.ELEVENLABS, uiState.cloudTtsConfig.apiKey)
+            }
+            if (uiState.aiConfig.preset == com.meemo.app.ai.AiProviderPreset.GROQ && uiState.aiConfig.apiKey.isNotBlank()) {
+                put(QuickKeyProvider.GROQ_FREE, uiState.aiConfig.apiKey)
+            }
+            if (uiState.aiConfig.preset == com.meemo.app.ai.AiProviderPreset.OPENROUTER && uiState.aiConfig.apiKey.isNotBlank()) {
+                put(QuickKeyProvider.OPENROUTER, uiState.aiConfig.apiKey)
+            }
+        }
         ApiKeyPromptDialog(
             dialogState = dlgState,
+            existingKeys = existingMap,
+            currentGeminiVoice = uiState.cloudTtsConfig.voiceId,
             onDismiss = onDismissApiKeyDialog,
             onSave = onApplyQuickApiKey
         )

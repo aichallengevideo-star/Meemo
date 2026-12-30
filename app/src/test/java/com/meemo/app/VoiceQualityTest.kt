@@ -77,4 +77,11 @@ class VoiceQualityTest {
         val resp = """{"candidates":[{"content":{"parts":[{"text":"नमस्ते संजय! आज मौसम बढ़िया है।"}]}}]}"""
         assertEquals("नमस्ते संजय! आज मौसम बढ़िया है।", com.meemo.app.ai.CloudOpenAiCompatProvider.extractGeminiText(resp))
     }
+
+    @Test
+    fun scoreVoice_stronglyPrefersFemaleHindiOverMaleHindi() {
+        val femaleHi = VoiceProsody.scoreVoice("hi-in-x-hia-local", "hi-IN", 400, false)
+        val maleHi = VoiceProsody.scoreVoice("hi-in-x-hib-local", "hi-IN", 400, false)
+        assertTrue("Expected female hi-in-x-hia ($femaleHi) > male hi-in-x-hib ($maleHi)", femaleHi > maleHi)
+    }
 }

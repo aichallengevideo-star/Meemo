@@ -3,7 +3,9 @@ package com.meemo.app.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -42,6 +44,7 @@ class VoiceOutputManager(
     private val onError: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cloudTts = NeuralCloudTtsClient(context.applicationContext)
 
@@ -83,6 +86,13 @@ class VoiceOutputManager(
                     if (status == TextToSpeech.SUCCESS) {
                         val engine = tts ?: return@post
                         isReady = true
+                        // Route TTS through USAGE_MEDIA so speaker output is ALWAYS loud & clear on TECNO/HiOS!
+                        engine.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 mainHandler.post {
@@ -139,7 +149,8 @@ class VoiceOutputManager(
                                 name = v.name,
                                 localeTag = v.locale?.toLanguageTag().orEmpty(),
                                 quality = v.quality,
-                                isNetwork = v.isNetworkConnectionRequired
+                                isNetwork = v.isNetworkConnectionRequired,
+                                features = v.features.orEmpty()
                             )
                             VoiceOption(
                                 name = v.name,
@@ -235,17 +246,28 @@ class VoiceOutputManager(
         }
     }
 
+    private fun checkMediaVolume(): Boolean {
+        val vol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1
+        if (vol <= 0) {
+            onError("Phone media volume is 0! Please press Volume Up to hear MEEMO.")
+            return false
+        }
+        return true
+    }
+
     private fun playAudioFile(file: File) {
         mainHandler.post {
+            checkMediaVolume()
             try {
                 releaseMediaPlayer()
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
+                    setVolume(1.0f, 1.0f)
                     setDataSource(file.absolutePath)
                     setOnPreparedListener { player ->
                         startPulse()
@@ -283,6 +305,7 @@ class VoiceOutputManager(
             return
         }
         mainHandler.post {
+            checkMediaVolume()
             try {
                 val engine = tts ?: return@post
                 applyConfigInternal()
@@ -295,13 +318,16 @@ class VoiceOutputManager(
 
                 val finalId = UUID.randomUUID().toString()
                 activeFinalUtteranceId = finalId
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                }
 
                 chunks.forEachIndexed { idx, chunk ->
                     val isFirst = idx == 0
                     val isLast = idx == chunks.lastIndex
                     val qMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                     val uid = if (isLast) finalId else "seg-${UUID.randomUUID()}"
-                    engine.speak(chunk.text, qMode, null, uid)
+                    engine.speak(chunk.text, qMode, params, uid)
                     if (!isLast && chunk.pauseAfterMs > 0L) {
                         engine.playSilentUtterance(chunk.pauseAfterMs, TextToSpeech.QUEUE_ADD, "pause-$idx")
                     }
@@ -387,7 +413,8 @@ class VoiceOutputManager(
     private fun applyConfigInternal() {
         val engine = tts ?: return
         engine.setSpeechRate(speechRate)
-        engine.setPitch(pitch)
+        // Gently elevate pitch (+0.07) when using offline fallback so Hindi/English voices stay soft & feminine!
+        engine.setPitch(pitch.coerceAtLeast(1.12f))
 
         val chosen = if (selectedVoiceName.isNotBlank()) {
             cachedVoices.firstOrNull { it.name == selectedVoiceName }
@@ -422,7 +449,8 @@ class VoiceOutputManager(
                         name = v.name,
                         localeTag = v.locale?.toLanguageTag().orEmpty(),
                         quality = v.quality,
-                        isNetwork = v.isNetworkConnectionRequired
+                        isNetwork = v.isNetworkConnectionRequired,
+                        features = v.features.orEmpty()
                     )
                 }
                 .take(20)

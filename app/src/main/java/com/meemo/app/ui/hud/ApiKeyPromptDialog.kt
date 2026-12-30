@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -64,7 +65,7 @@ enum class QuickKeyProvider(
     ),
     GROQ_FREE(
         label = "GROQ (FREE)",
-        helpText = "Fast free AI Brain from console.groq.com → API Keys. (Voice uses Phone HD or Gemini/ElevenLabs.)",
+        helpText = "Fast free AI Brain from console.groq.com → API Keys.",
         portalUrl = "https://console.groq.com/keys",
         supportsUnifiedBrainAndVoice = false
     ),
@@ -85,13 +86,15 @@ data class ApiKeyDialogState(
 )
 
 /**
- * Sci-fi popup dialog shown automatically whenever an API key is needed
- * (or when user taps the HUMAN VOICE / API KEY pill on the CommandDock).
+ * Sci-fi API key popup that now PRE-FILLS saved keys, displays a green `SAVED ✓` badge,
+ * and includes a Show/Hide toggle so the key box NEVER looks empty after saving!
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ApiKeyPromptDialog(
     dialogState: ApiKeyDialogState,
+    existingKeys: Map<QuickKeyProvider, String> = emptyMap(),
+    currentGeminiVoice: String = "Leda",
     onDismiss: () -> Unit,
     onSave: (
         provider: QuickKeyProvider,
@@ -104,10 +107,22 @@ fun ApiKeyPromptDialog(
     val clipboard = LocalClipboardManager.current
 
     var selectedProvider by remember(dialogState) { mutableStateOf(dialogState.defaultProvider) }
-    var keyInput by remember(dialogState) { mutableStateOf("") }
+    var keyInput by remember(selectedProvider, existingKeys) {
+        mutableStateOf(existingKeys[selectedProvider].orEmpty())
+    }
+    var showKeyPlain by remember { mutableStateOf(false) }
     var useForVoiceToo by remember(dialogState) { mutableStateOf(true) }
-    var selectedGeminiVoice by remember { mutableStateOf("Leda") }
+    var selectedGeminiVoice by remember(currentGeminiVoice) {
+        mutableStateOf(currentGeminiVoice.ifBlank { "Leda" })
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val savedForSelected = existingKeys[selectedProvider].orEmpty()
+    val maskedPreview = if (savedForSelected.length >= 8) {
+        "${savedForSelected.take(4)}••••${savedForSelected.takeLast(4)}"
+    } else if (savedForSelected.isNotEmpty()) {
+        "••••"
+    } else ""
 
     val shape = CutCornerShape(topStart = 16.dp, bottomEnd = 16.dp)
 
@@ -124,15 +139,30 @@ fun ApiKeyPromptDialog(
                 .border(1.4.dp, MeemoColors.CyanCore.copy(alpha = 0.72f), shape)
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "MEEMO • QUICK KEY SETUP",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                letterSpacing = 1.4.sp,
-                color = MeemoColors.AmberSoft
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "MEEMO • QUICK KEY SETUP",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 1.4.sp,
+                    color = MeemoColors.AmberSoft
+                )
+                if (savedForSelected.isNotEmpty()) {
+                    Text(
+                        text = "SAVED ✓ ($maskedPreview)",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        color = MeemoColors.SuccessTeal
+                    )
+                }
+            }
             Text(
                 text = dialogState.title,
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -147,15 +177,15 @@ fun ApiKeyPromptDialog(
                 color = MeemoColors.TextSecondary
             )
 
-            // Provider choice pills
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 QuickKeyProvider.entries.forEach { p ->
                     val selected = p == selectedProvider
+                    val hasSaved = existingKeys[p].orEmpty().isNotEmpty()
                     Text(
-                        text = p.label,
+                        text = if (hasSaved) "${p.label} ✓" else p.label,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         color = if (selected) MeemoColors.BgVoid else MeemoColors.IceWhite,
@@ -164,7 +194,11 @@ fun ApiKeyPromptDialog(
                             .background(if (selected) MeemoColors.CyanCore else MeemoColors.BgDeepNavy)
                             .border(
                                 1.dp,
-                                if (selected) MeemoColors.CyanCore else MeemoColors.MutedSlate,
+                                when {
+                                    selected -> MeemoColors.CyanCore
+                                    hasSaved -> MeemoColors.SuccessTeal.copy(alpha = 0.7f)
+                                    else -> MeemoColors.MutedSlate
+                                },
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable {
@@ -176,7 +210,6 @@ fun ApiKeyPromptDialog(
                 }
             }
 
-            // Where to get key + 1-tap open browser
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -184,7 +217,7 @@ fun ApiKeyPromptDialog(
                     .background(MeemoColors.BgDeepNavy)
                     .border(1.dp, MeemoColors.AmberAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                     .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = selectedProvider.helpText,
@@ -208,7 +241,6 @@ fun ApiKeyPromptDialog(
                 )
             }
 
-            // Human female voice selector for Gemini
             if (selectedProvider == QuickKeyProvider.GEMINI_FREE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -255,7 +287,6 @@ fun ApiKeyPromptDialog(
                 }
             }
 
-            // API Key Input + 1-tap PASTE button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -269,29 +300,50 @@ fun ApiKeyPromptDialog(
                     },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    label = { Text("Paste API Key") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(if (savedForSelected.isNotEmpty()) "API Key (Saved)" else "Paste API Key") },
+                    visualTransformation = if (showKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
                     isError = errorMsg != null,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MeemoColors.CyanCore,
-                        unfocusedBorderColor = MeemoColors.MutedSlate,
+                        unfocusedBorderColor = if (savedForSelected.isNotEmpty()) MeemoColors.SuccessTeal else MeemoColors.MutedSlate,
                         focusedTextColor = MeemoColors.IceWhite,
                         unfocusedTextColor = MeemoColors.IceWhite,
                         cursorColor = MeemoColors.CyanCore
                     )
                 )
-                HudActionButton(
-                    label = "Paste",
-                    accentColor = MeemoColors.CyanElectric,
-                    onClick = {
-                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                        if (pasted.isNotEmpty()) {
-                            keyInput = pasted
-                            errorMsg = null
-                        } else {
-                            errorMsg = "Clipboard is empty."
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HudActionButton(
+                        label = "Paste",
+                        accentColor = MeemoColors.CyanElectric,
+                        onClick = {
+                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            if (pasted.isNotEmpty()) {
+                                keyInput = pasted
+                                errorMsg = null
+                            } else {
+                                errorMsg = "Clipboard is empty."
+                            }
                         }
-                    }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showKeyPlain) "HIDE KEY" else "SHOW KEY",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = MeemoColors.CyanCore,
+                    modifier = Modifier.clickable { showKeyPlain = !showKeyPlain }
+                )
+                Text(
+                    text = "Encrypted locally (AES-256-GCM)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MeemoColors.TextSecondary
                 )
             }
 
@@ -303,12 +355,6 @@ fun ApiKeyPromptDialog(
                 )
             }
 
-            Text(
-                text = "Encrypted locally on your phone (Android Keystore AES-256-GCM). Never uploaded anywhere else.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MeemoColors.TextSecondary
-            )
-
             Spacer(modifier = Modifier.height(2.dp))
 
             Row(
@@ -316,13 +362,13 @@ fun ApiKeyPromptDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HudActionButton(
-                    label = "Not Now",
+                    label = "Close",
                     accentColor = MeemoColors.MutedSlate,
                     onClick = onDismiss,
                     modifier = Modifier.weight(0.75f)
                 )
                 HudActionButton(
-                    label = "Save & Activate",
+                    label = "Save & Test Voice",
                     accentColor = MeemoColors.CyanCore,
                     isActive = true,
                     onClick = {

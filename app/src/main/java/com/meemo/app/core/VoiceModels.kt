@@ -118,9 +118,11 @@ data class CloudTtsConfig(
  */
 object VoiceProsody {
     private val knownSoftFemaleTokens = listOf(
-        "ena", "enc", "end", "ene", "hia", "hic", "hid",
-        "sfg", "tpf", "tpc", "tpd", "iob", "iog",
+        "hia", "hic", "hif", "ena", "ene", "sfg", "tpf", "tpc", "iob", "iog",
         "female", "woman", "sarah", "aria", "nova", "ava", "emma", "maya", "aoede", "leda", "kore", "zephyr"
+    )
+    private val knownLikelyMaleTokens = listOf(
+        "hib", "hid", "hie", "enb", "end", "sfb", "tpd", "male", "man", "rishi", "daniel", "guy"
     )
 
     data class SpeechChunk(val text: String, val pauseAfterMs: Long)
@@ -245,10 +247,17 @@ object VoiceProsody {
         return out
     }
 
-    fun scoreVoice(name: String, localeTag: String, quality: Int, isNetwork: Boolean): Int {
+    fun scoreVoice(
+        name: String,
+        localeTag: String,
+        quality: Int,
+        isNetwork: Boolean,
+        features: Set<String> = emptySet()
+    ): Int {
         var score = 0
         val n = name.lowercase(Locale.ENGLISH)
         val loc = localeTag.lowercase(Locale.ENGLISH)
+        val featText = features.joinToString(" ").lowercase(Locale.ENGLISH)
 
         score += when {
             quality >= 500 -> 100
@@ -258,14 +267,19 @@ object VoiceProsody {
         }
         if (n.contains("network") || isNetwork) score += 28
         score += when {
+            loc.startsWith("hi-in") -> 38
             loc.startsWith("en-in") -> 32
-            loc.startsWith("hi-in") -> 30
-            loc.startsWith("en-us") -> 24
-            loc.startsWith("en-gb") -> 18
+            loc.startsWith("en-us") -> 22
+            loc.startsWith("en-gb") -> 16
             else -> 0
         }
-        if (knownSoftFemaleTokens.any { n.contains(it) }) score += 22
-        if (n.contains("male") && !n.contains("female")) score -= 25
+
+        // Strongly prioritize FEMALE voices over male voices!
+        val isFemale = featText.contains("female") || knownSoftFemaleTokens.any { n.contains("-$it") || n.contains(it) }
+        val isMale = (featText.contains("male") && !featText.contains("female")) ||
+            knownLikelyMaleTokens.any { n.contains("-$it") }
+        if (isFemale) score += 90
+        if (isMale && !isFemale) score -= 110
         return score
     }
 }

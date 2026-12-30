@@ -87,7 +87,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             }
         },
         onSpeakingChanged = { speaking ->
+            var wasSpeaking = false
             _uiState.update { state ->
+                wasSpeaking = state.assistantState == AssistantState.SPEAKING
                 val next = when {
                     speaking -> AssistantState.SPEAKING
                     state.assistantState == AssistantState.SPEAKING -> AssistantState.IDLE
@@ -99,11 +101,11 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     isGreetingWave = if (!speaking && state.bootStage >= 6) false else state.isGreetingWave
                 )
             }
-            if (!speaking) {
-                silentMic.setPaused(false)
-                maybeAutoRestartListening(delayMs = 420L)
-            } else {
-                silentMic.setPaused(true)
+            if (speaking) {
+                // Fully release AudioRecord while MEEMO speaks so MediaTek/HiOS never ducks speaker output!
+                silentMic.stop()
+            } else if (wasSpeaking) {
+                maybeAutoRestartListening(delayMs = 480L)
             }
         },
         onSpeakingPulse = { level ->
@@ -372,10 +374,36 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         if (st.isSessionEnded || st.assistantState == AssistantState.PAUSED) return
         if (st.assistantState == AssistantState.THINKING || st.assistantState == AssistantState.SPEAKING) return
 
-        // If using SilentVoiceCapture (beep-free AudioRecord loop!), simply unpause — ZERO beep!
+        // If using SilentVoiceCapture (beep-free AudioRecord loop!), cleanly restart it after speaking stops!
         if (geminiKeyOrEmpty().isNotBlank()) {
-            silentMic.setPaused(false)
             _uiState.update { it.copy(assistantState = AssistantState.LISTENING) }
+            silentMic.startLoop(
+                apiKeyProvider = { geminiKeyOrEmpty() },
+                onRmsLevel = { level ->
+                    viewModelScope.launch {
+                        if (_uiState.value.assistantState == AssistantState.LISTENING) {
+                            _uiState.update { it.copy(audioLevel = level) }
+                        }
+                    }
+                },
+                onUtteranceCaptured = { transcript ->
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = transcript) }
+                        handleUserPrompt(transcript)
+                    }
+                },
+                onStatusError = { err ->
+                    viewModelScope.launch {
+                        _uiState.update {
+                            it.copy(
+                                statusNotice = err,
+                                isContinuousSessionActive = false,
+                                assistantState = AssistantState.IDLE
+                            )
+                        }
+                    }
+                }
+            )
             return
         }
 
