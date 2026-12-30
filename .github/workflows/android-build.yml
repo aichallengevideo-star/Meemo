@@ -31,6 +31,37 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0"
 
+      - name: Restore persistent debug keystore from cache
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: meemo-fixed-debug-keystore-v1
+
+      - name: Ensure consistent debug keystore (Secret > Cache > Generate once)
+        env:
+          KEYSTORE_B64: ${{ secrets.MEEMO_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "Using persistent MEEMO_DEBUG_KEYSTORE_B64 secret."
+            echo "$KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+          elif [ -f ~/.android/debug.keystore ]; then
+            echo "Reusing cached debug.keystore (in-place updates preserved)."
+          else
+            echo "Generating new debug.keystore (will be cached for future builds)."
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=MEEMO,C=IN"
+          fi
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i "SHA-256\|SHA256" || true
+
       - name: Set up Gradle 8.14.3
         uses: gradle/actions/setup-gradle@v4
         with:
