@@ -68,14 +68,20 @@ class AiRouter(
     companion object {
         fun isInstantLocalQuery(prompt: String): Boolean {
             val q = prompt.trim().lowercase(Locale.ENGLISH)
-            val words = listOf(
+            val asciiWords = listOf(
                 "ram", "rom", "storage", "disk space", "cpu", "processor",
-                "battery", "charge", "charging", "temp", "uptime", "system status",
-                "what time", "time now", "kitne baje", "what date", "today's date",
+                "battery", "charge", "charging", "temp", "temperature", "uptime", "system status",
+                "what time", "time now", "kitne baje", "what date", "today's date"
+            )
+            val devanagariWords = listOf(
                 "कितना समय", "समय", "बजे", "टाइम", "तारीख", "आज क्या",
                 "रैम", "स्टोरेज", "बैटरी", "प्रोसेसर", "स्टेटस"
             )
-            return words.any { q.contains(it) }
+            val asciiMatch = asciiWords.any { kw ->
+                val escaped = Regex.escape(kw)
+                Regex("(^|[^a-z0-9])$escaped([^a-z0-9]|$)").containsMatchIn(q)
+            }
+            return asciiMatch || devanagariWords.any { q.contains(it) }
         }
     }
 }

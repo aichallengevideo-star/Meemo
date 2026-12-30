@@ -93,6 +93,14 @@ object LocalAssistantEngine {
     }
 
     private fun containsAny(text: String, vararg keywords: String): Boolean {
-        return keywords.any { kw -> text.contains(kw) }
+        return keywords.any { kw ->
+            val hasNonAscii = kw.any { it.code > 127 }
+            if (hasNonAscii || kw.contains(' ')) {
+                text.contains(kw)
+            } else {
+                val escaped = Regex.escape(kw)
+                Regex("(^|[^a-z0-9])$escaped([^a-z0-9]|$)").containsMatchIn(text)
+            }
+        }
     }
 }

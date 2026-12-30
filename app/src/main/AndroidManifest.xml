@@ -3,6 +3,8 @@
 
     <!-- Microphone requested in context when user taps Mic or grants during first-run wizard. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Normal install-time permission so MEEMO can set alarms & timers on user request. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Notifications permission (Android 13+) requested in first-run wizard for active session status. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Phase 5: Optional floating avatar overlay (user grants in Android Settings). -->
@@ -14,13 +16,34 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Required on Android 11–16 so SpeechRecognizer and TextToSpeech can discover system engines. -->
+    <!-- Required on Android 11–16 so SpeechRecognizer, TextToSpeech, and app actions discover targets. -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER" />
         </intent>
     </queries>
 

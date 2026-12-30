@@ -93,12 +93,12 @@ fun ChatSheet(
             ) {
                 Column {
                     Text(
-                        text = "MEEMO COMMS • LOCAL PH-2",
+                        text = "MEEMO LIVE • GEMINI / JARVIS",
                         style = MaterialTheme.typography.labelMedium,
                         color = MeemoColors.CyanCore
                     )
                     Text(
-                        text = "Try: \"RAM status\", \"ROM\", \"CPU\", \"Battery\", \"Time\"",
+                        text = "Try: \"YouTube kholo\", \"7 baje ka alarm\", \"Torch on\", \"RAM status\"",
                         style = MaterialTheme.typography.labelSmall,
                         color = MeemoColors.TextSecondary
                     )
@@ -130,7 +130,7 @@ fun ChatSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Type a message or tap Mic to talk with MEEMO.\nFull Cloud/Local AI Router lands in Phase 3.",
+                                text = "Type a message or tap Mic for live voice chat with MEEMO.\nAsk anything or say \"YouTube kholo\", \"Torch on\", \"5 min timer\".",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MeemoColors.TextSecondary
                             )

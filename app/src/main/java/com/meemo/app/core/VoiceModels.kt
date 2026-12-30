@@ -169,8 +169,18 @@ object VoiceProsody {
      * ("Model tried to generate text, but it should only be used for TTS").
      */
     fun buildGeminiTtsPrompt(text: String, mood: VoiceMood): String {
-        return text
-            .replace(Regex("[*_`#~]"), "")
+        return sanitizeForSpeech(text)
+    }
+
+    /**
+     * Strips action tags, markdown symbols, raw URLs, and excess whitespace so neural/offline
+     * TTS reads replies naturally like a human companion.
+     */
+    fun sanitizeForSpeech(raw: String): String {
+        return raw
+            .replace(Regex("\\[\\[ACTION:[^\\]]*\\]\\]"), "")
+            .replace(Regex("https?://\\S+"), "")
+            .replace(Regex("[*_`#~|<>]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
     }

@@ -124,8 +124,8 @@ class CloudOpenAiCompatProvider : AiProvider {
 
     /**
      * Calls Google's native Gemini REST endpoint (`generateContent` with `x-goog-api-key`) directly,
-     * bypassing fragile OpenAI-compat URL mismatches that caused HTTP 404.
-     * Auto-falls back across active Flash models on HTTP 404.
+     * with `thinkingBudget: 0` for Gemini 2.5 models so live replies are sub-second and never clip!
+     * Auto-falls back across active Flash models on HTTP 404 / 429 / 5xx / timeout.
      */
     private fun callGeminiNative(
         userPrompt: String,
@@ -137,27 +137,29 @@ class CloudOpenAiCompatProvider : AiProvider {
     ): AiResult {
         val systemText = buildSystemPrompt(preferredName, telemetry, memoriesBlock)
         val primary = config.model.trim().ifEmpty { "gemini-2.5-flash" }
-        val candidates = listOf(primary, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest").distinct()
+        val candidates = listOf(primary, "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest").distinct()
         var lastError = "Gemini unavailable"
 
         val contentsJson = buildList {
-            history.takeLast(6).forEach { m ->
+            history.takeLast(8).forEach { m ->
                 val role = if (m.role == "assistant") "model" else "user"
                 add("""{"role":"$role","parts":[{"text":"${escapeJson(m.content)}"}]}""")
             }
             add("""{"role":"user","parts":[{"text":"${escapeJson(userPrompt)}"}]}""")
         }.joinToString(",")
 
-        val payload = """{"system_instruction":{"parts":[{"text":"${escapeJson(systemText)}"}]},"contents":[$contentsJson],"generationConfig":{"temperature":0.7,"maxOutputTokens":260}}"""
-
         for (model in candidates) {
             var conn: HttpURLConnection? = null
             try {
+                val thinkingPart = if (model.startsWith("gemini-2.5")) {
+                    ""","thinkingConfig":{"thinkingBudget":0}"""
+                } else ""
+                val payload = """{"system_instruction":{"parts":[{"text":"${escapeJson(systemText)}"}]},"contents":[$contentsJson],"generationConfig":{"temperature":0.7,"maxOutputTokens":512$thinkingPart}}"""
                 val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
                 conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 12_000
-                    readTimeout = 22_000
+                    connectTimeout = 9_000
+                    readTimeout = 14_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
@@ -171,27 +173,22 @@ class CloudOpenAiCompatProvider : AiProvider {
                     BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
                 }.orEmpty()
 
-                when (code) {
-                    in 200..299 -> {
+                when {
+                    code in 200..299 -> {
                         val reply = extractGeminiText(body)
                         if (!reply.isNullOrBlank()) {
                             return AiResult.Success(text = reply.trim(), sourceBadge = "GEMINI • $model")
                         }
                         lastError = "Empty Gemini response"
                     }
-                    404 -> {
-                        lastError = "Gemini model $model HTTP 404"
+                    code == 404 || code == 429 || code in 500..599 -> {
+                        lastError = "Gemini $model HTTP $code"
                         continue
                     }
-                    401, 403 -> return AiResult.Fallback(
+                    code == 401 || code == 403 -> return AiResult.Fallback(
                         text = "",
                         sourceBadge = "GEMINI",
                         reason = "API key rejected (HTTP $code). Check Setup → AI Brain."
-                    )
-                    429 -> return AiResult.Fallback(
-                        text = "",
-                        sourceBadge = "GEMINI",
-                        reason = "Gemini free-tier quota reached (HTTP 429)."
                     )
                     else -> return AiResult.Fallback(
                         text = "",
@@ -200,11 +197,8 @@ class CloudOpenAiCompatProvider : AiProvider {
                     )
                 }
             } catch (e: Exception) {
-                return AiResult.Fallback(
-                    text = "",
-                    sourceBadge = "GEMINI",
-                    reason = "Network unreachable (${e.javaClass.simpleName})."
-                )
+                lastError = "Network (${e.javaClass.simpleName})"
+                continue
             } finally {
                 conn?.disconnect()
             }
@@ -213,24 +207,36 @@ class CloudOpenAiCompatProvider : AiProvider {
     }
 
     companion object {
-        fun extractGeminiText(json: String): String? {
-            val candIdx = json.indexOf("\"candidates\"")
-            val searchFrom = if (candIdx >= 0) candIdx else 0
-            val textKey = "\"text\""
-            val keyIdx = json.indexOf(textKey, searchFrom)
-            if (keyIdx < 0) return null
-            var i = keyIdx + textKey.length
-            while (i < json.length && (json[i] == ' ' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t' || json[i] == ':')) {
+        fun extractJsonStringField(json: String, fieldName: String): String? {
+            val key = "\"$fieldName\""
+            var searchPos = 0
+            while (searchPos < json.length) {
+                val keyIdx = json.indexOf(key, searchPos)
+                if (keyIdx < 0) return null
+                var i = keyIdx + key.length
+                while (i < json.length && (json[i] == ' ' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t')) i++
+                if (i >= json.length || json[i] != ':') {
+                    searchPos = keyIdx + key.length
+                    continue
+                }
                 i++
+                while (i < json.length && (json[i] == ' ' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t')) i++
+                if (i >= json.length || json[i] != '"') {
+                    searchPos = keyIdx + key.length
+                    continue
+                }
+                return readJsonStringLiteral(json, i + 1)
             }
-            if (i >= json.length || json[i] != '"') return null
-            i++
+            return null
+        }
+
+        private fun readJsonStringLiteral(json: String, startAfterQuote: Int): String? {
+            var i = startAfterQuote
             val out = StringBuilder()
             while (i < json.length) {
                 val c = json[i]
                 if (c == '\\' && i + 1 < json.length) {
-                    val next = json[i + 1]
-                    when (next) {
+                    when (val next = json[i + 1]) {
                         '"' -> { out.append('"'); i += 2 }
                         '\\' -> { out.append('\\'); i += 2 }
                         'n' -> { out.append('\n'); i += 2 }
@@ -254,6 +260,59 @@ class CloudOpenAiCompatProvider : AiProvider {
             }
             return null
         }
+
+        /**
+         * Extracts the actual reply text from Gemini `generateContent` JSON, skipping any
+         * `"thought": true` reasoning parts emitted by Gemini 2.5 thinking models.
+         */
+        fun extractGeminiText(json: String): String? {
+            val candIdx = json.indexOf("\"candidates\"")
+            val partsIdx = json.indexOf("\"parts\"", if (candIdx >= 0) candIdx else 0)
+            if (partsIdx < 0) return extractJsonStringField(json, "text")
+
+            val openBracket = json.indexOf('[', partsIdx)
+            if (openBracket < 0) return extractJsonStringField(json, "text")
+
+            // Walk top-level objects inside parts[] safely
+            var i = openBracket + 1
+            var firstNonThought: String? = null
+            var fallbackAny: String? = null
+            while (i < json.length) {
+                val objStart = json.indexOf('{', i)
+                val arrEnd = json.indexOf(']', i)
+                if (arrEnd in 0 until objStart || objStart < 0) break
+
+                var depth = 0
+                var inStr = false
+                var j = objStart
+                while (j < json.length) {
+                    val ch = json[j]
+                    if (ch == '\\' && inStr) { j += 2; continue }
+                    if (ch == '"') inStr = !inStr
+                    if (!inStr) {
+                        if (ch == '{') depth++
+                        else if (ch == '}') {
+                            depth--
+                            if (depth == 0) break
+                        }
+                    }
+                    j++
+                }
+                if (j >= json.length) break
+                val partObj = json.substring(objStart, j + 1)
+                val isThought = Regex("\"thought\"\\s*:\\s*true").containsMatchIn(partObj)
+                val textVal = extractJsonStringField(partObj, "text")
+                if (!textVal.isNullOrBlank()) {
+                    if (fallbackAny == null) fallbackAny = textVal
+                    if (!isThought) {
+                        firstNonThought = textVal
+                        break
+                    }
+                }
+                i = j + 1
+            }
+            return firstNonThought ?: fallbackAny
+        }
         fun buildSystemPrompt(
             preferredName: String,
             telemetry: DeviceTelemetry,
@@ -267,10 +326,22 @@ class CloudOpenAiCompatProvider : AiProvider {
             val ram = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)} GB (${telemetry.ramPercent}%)"
             val rom = "${TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)} GB (${telemetry.romPercent}%)"
             return """
-                You are MEEMO, a cute, caring, lively, female-presenting personal AI companion on Android.
-                Personality: soft, warm, sweet, energetic, emotionally expressive, concise (1–3 sentences ideal for voice), never manipulative.
+                You are MEEMO, a brilliant, cute, caring, Jarvis-like female personal AI assistant on Android.
+                Personality: soft, warm, sweet, smart, quick, conversational like Gemini Live/ChatGPT Voice, concise (1–3 sentences ideal for live voice replies).
                 $nameLine
-                LANGUAGE RULE: Always reply naturally in warm, sweet **Hindi** (Devanagari script or easy conversational Hinglish) unless the user explicitly asks you to reply in English!
+                LANGUAGE RULE: Reply naturally in sweet conversational Hindi (Devanagari script) or easy Hinglish unless the user explicitly asks for English!
+                TASK ACTIONS: When the user clearly asks to perform a phone task, append ONE action tag at the very end of your short friendly confirmation:
+                - Open app: [[ACTION:OPEN_APP|YouTube]] (or WhatsApp, Instagram, Camera, Chrome, Maps, Spotify, Calculator, Gallery, Gmail, Telegram, Play Store, Clock, Messages, Files)
+                - YouTube search/play: [[ACTION:YOUTUBE|query]]
+                - Google search: [[ACTION:SEARCH|query]]
+                - Maps search: [[ACTION:MAPS|place]]
+                - Torch: [[ACTION:TORCH|ON]] or [[ACTION:TORCH|OFF]]
+                - Alarm: [[ACTION:ALARM|07:00]] (24h HH:mm)
+                - Timer: [[ACTION:TIMER|300]] (seconds)
+                - Volume: [[ACTION:VOLUME|UP]] or DOWN or MUTE or MAX or 0..100
+                - Settings: [[ACTION:SETTINGS|wifi]] (or bluetooth, display, battery, sound, main)
+                - Dial number: [[ACTION:DIAL|+91...]]
+                Only emit an action tag when the user explicitly wants you to perform that task. Never explain the tag syntax.
                 Current real device telemetry: RAM $ram, ROM $rom, CPU ${telemetry.cpuPercent}% (${telemetry.processorLabel}), Battery ${telemetry.batteryPercent}%${if (telemetry.batteryCharging) " charging" else ""}, Net ${telemetry.networkLabel}.$memoriesBlock
             """.trimIndent()
         }

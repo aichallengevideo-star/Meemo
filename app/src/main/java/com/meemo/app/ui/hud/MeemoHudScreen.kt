@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,6 +126,7 @@ fun MeemoHudScreen(
     onMinimizeTapped: () -> Unit,
     onEndSessionTapped: () -> Unit,
     onAppBackgrounded: () -> Unit,
+    onAppResumed: () -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit,
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
@@ -157,7 +159,11 @@ fun MeemoHudScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME, Lifecycle.Event.ON_START -> isLifecycleActive = true
+                Lifecycle.Event.ON_RESUME -> {
+                    isLifecycleActive = true
+                    onAppResumed()
+                }
+                Lifecycle.Event.ON_START -> isLifecycleActive = true
                 Lifecycle.Event.ON_STOP -> {
                     isLifecycleActive = false
                     onAppBackgrounded()
@@ -168,6 +174,14 @@ fun MeemoHudScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Auto-clear transient status banners after 4.5s so stale error notices never clutter the HUD
+    LaunchedEffect(uiState.statusNotice) {
+        if (uiState.statusNotice != null) {
+            kotlinx.coroutines.delay(4500L)
+            onDismissNotice()
+        }
     }
 
     val globalLoop = rememberInfiniteTransition(label = "hudGlobal")
@@ -337,12 +351,12 @@ fun MeemoHudScreen(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(top = 12.dp)
-                            .width(126.dp)
+                            .width(142.dp)
                             .clip(bubbleShape)
-                            .background(MeemoColors.BgSurface.copy(alpha = 0.86f))
+                            .background(MeemoColors.BgSurface.copy(alpha = 0.88f))
                             .border(1.dp, MeemoColors.CyanCore.copy(alpha = 0.65f), bubbleShape)
                             .clickable { showChat = true }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 9.dp, vertical = 7.dp)
                     ) {
                         Text(
                             text = "☀ ${uiState.greetingLine}!",
@@ -358,9 +372,9 @@ fun MeemoHudScreen(
                             text = if (uiState.lastAssistantReply.isNotBlank()) uiState.lastAssistantReply else "मैं तैयार हूँ 💕",
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 9.5.sp,
-                            lineHeight = 12.sp,
+                            lineHeight = 12.5.sp,
                             color = MeemoColors.IceWhite,
-                            maxLines = 3,
+                            maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

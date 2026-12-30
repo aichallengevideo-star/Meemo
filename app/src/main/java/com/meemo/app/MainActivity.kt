@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.onEndSessionTapped()
                     },
                     onAppBackgrounded = viewModel::onAppBackgrounded,
+                    onAppResumed = viewModel::onAppResumed,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
                     onSelectVoice = viewModel::selectTtsVoice,
                     onRateChanged = viewModel::setTtsRate,

@@ -16,6 +16,8 @@ import com.meemo.app.core.ChatMessage
 import com.meemo.app.core.ChatSender
 import com.meemo.app.core.CloudTtsConfig
 import com.meemo.app.core.CloudTtsProvider
+import com.meemo.app.core.DeviceActionExecutor
+import com.meemo.app.core.DeviceActionParser
 import com.meemo.app.core.DeviceTelemetryMonitor
 import com.meemo.app.core.HudUiState
 import com.meemo.app.core.VoiceMood
@@ -60,10 +62,14 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private val dowFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
 
     private var restartListenJob: Job? = null
+    private var activePromptJob: Job? = null
     private var bootStarted = false
     private var pendingActivationGreeting = false
     private var consecutiveRetries = 0
     private val maxSilentRetries = 18
+    @Volatile
+    private var preferSystemSttUntilMs = 0L
+    private var wasListeningBeforeBackground = false
 
     private val voiceOutput: VoiceOutputManager = VoiceOutputManager(
         context = appContext,
@@ -257,6 +263,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     lastReplySourceBadge = "SYSTEM • INIT"
                 )
             }
+            // Ensure voiceOutput already has decrypted key before first boot word!
+            voiceOutput.updateConfig(
+                voiceName = saved.ttsVoiceName,
+                rate = saved.ttsRate,
+                pitchValue = saved.ttsPitch,
+                mood = saved.voiceMood,
+                cloudTtsConfig = saved.cloudTtsConfig,
+                allowOfflineFallbackOnQuota = saved.allowOfflineFallbackOn429
+            )
             if (!saved.isMuted) {
                 launch { SystemSoundEffects.playInitializingSweep() }
             }
@@ -368,52 +383,113 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun groqKeyOrEmpty(): String {
+        val st = _uiState.value
+        return if (st.aiConfig.preset == AiProviderPreset.GROQ && st.aiConfig.apiKey.isNotBlank()) {
+            st.aiConfig.apiKey
+        } else ""
+    }
+
+    private fun shouldUseCloudSilentMic(): Boolean {
+        val hasCloudSttKey = geminiKeyOrEmpty().isNotBlank() || groqKeyOrEmpty().isNotBlank()
+        val inCooldown = System.currentTimeMillis() < preferSystemSttUntilMs
+        return hasCloudSttKey && !inCooldown
+    }
+
+    private fun startSilentCloudMicLoop() {
+        _uiState.update { it.copy(assistantState = AssistantState.LISTENING) }
+        silentMic.startLoop(
+            geminiKeyProvider = { geminiKeyOrEmpty() },
+            groqKeyProvider = { groqKeyOrEmpty() },
+            onRmsLevel = { level ->
+                if (_uiState.value.assistantState == AssistantState.LISTENING) {
+                    _uiState.update { it.copy(audioLevel = level) }
+                }
+            },
+            onHearingSpeech = {
+                _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
+            },
+            onTranscribing = {
+                _uiState.update { it.copy(liveTranscript = "समझ रही हूँ...") }
+            },
+            onUtteranceCaptured = { transcript ->
+                viewModelScope.launch {
+                    consecutiveRetries = 0
+                    _uiState.update { it.copy(liveTranscript = transcript) }
+                    handleUserPrompt(transcript)
+                }
+            },
+            onFallbackToSystemStt = { reason ->
+                viewModelScope.launch {
+                    // Cool down cloud STT for 45s on 503/429/timeout so live conversation NEVER dies!
+                    preferSystemSttUntilMs = System.currentTimeMillis() + 45_000L
+                    val current = _uiState.value
+                    if (!current.isSessionEnded && current.assistantState != AssistantState.PAUSED) {
+                        val friendlyMsg = when {
+                            reason.contains("503") || reason.contains("Timeout", true) ->
+                                "Cloud mic busy — switched to fast local mic!"
+                            reason.contains("429") ->
+                                "Gemini STT limit hit — switched to fast local mic!"
+                            else -> "$reason — local mic active!"
+                        }
+                        _uiState.update {
+                            it.copy(
+                                statusNotice = friendlyMsg,
+                                liveTranscript = "",
+                                audioLevel = 0f,
+                                assistantState = AssistantState.LISTENING
+                            )
+                        }
+                        if (voiceInput.isAvailable) {
+                            voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
+                        } else {
+                            // Even without Google SpeechRecognizer, gently retry cloud mic after backoff!
+                            preferSystemSttUntilMs = System.currentTimeMillis() + 4_000L
+                            maybeAutoRestartListening(delayMs = 4_200L)
+                        }
+                    }
+                }
+            },
+            onStatusError = { err ->
+                viewModelScope.launch {
+                    _uiState.update {
+                        it.copy(
+                            statusNotice = err,
+                            isContinuousSessionActive = false,
+                            assistantState = AssistantState.IDLE
+                        )
+                    }
+                }
+            }
+        )
+    }
+
     private fun maybeAutoRestartListening(delayMs: Long) {
         val st = _uiState.value
         if (!st.isContinuousSessionActive || !st.continuousListeningEnabled) return
         if (st.isSessionEnded || st.assistantState == AssistantState.PAUSED) return
         if (st.assistantState == AssistantState.THINKING || st.assistantState == AssistantState.SPEAKING) return
 
-        // If using SilentVoiceCapture (beep-free AudioRecord loop!), cleanly restart it after speaking stops!
-        if (geminiKeyOrEmpty().isNotBlank()) {
-            _uiState.update { it.copy(assistantState = AssistantState.LISTENING) }
-            silentMic.startLoop(
-                apiKeyProvider = { geminiKeyOrEmpty() },
-                onRmsLevel = { level ->
-                    viewModelScope.launch {
-                        if (_uiState.value.assistantState == AssistantState.LISTENING) {
-                            _uiState.update { it.copy(audioLevel = level) }
-                        }
-                    }
-                },
-                onHearingSpeech = {
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
-                    }
-                },
-                onTranscribing = {
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = "समझ रही हूँ...") }
-                    }
-                },
-                onUtteranceCaptured = { transcript ->
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = transcript) }
-                        handleUserPrompt(transcript)
-                    }
-                },
-                onStatusError = { err ->
-                    viewModelScope.launch {
-                        _uiState.update {
-                            it.copy(
-                                statusNotice = err,
-                                isContinuousSessionActive = false,
-                                assistantState = AssistantState.IDLE
-                            )
-                        }
+        // Use SilentVoiceCapture (beep-free AudioRecord loop!) when cloud key exists & not in 503/429 cooldown!
+        if (shouldUseCloudSilentMic()) {
+            restartListenJob?.cancel()
+            restartListenJob = viewModelScope.launch {
+                delay(delayMs.coerceAtLeast(220L))
+                val now = _uiState.value
+                if (now.isContinuousSessionActive &&
+                    now.continuousListeningEnabled &&
+                    !now.isSessionEnded &&
+                    now.assistantState != AssistantState.PAUSED &&
+                    now.assistantState != AssistantState.THINKING &&
+                    now.assistantState != AssistantState.SPEAKING
+                ) {
+                    if (shouldUseCloudSilentMic()) {
+                        startSilentCloudMicLoop()
+                    } else {
+                        voiceInput.startListening(suppressBeep = now.muteMicBeep, languageTag = "hi-IN")
                     }
                 }
-            )
+            }
             return
         }
 
@@ -793,12 +869,39 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startOrStopListening() {
         val current = _uiState.value
+        // Barge-in / Interrupt: tapping MIC while she's speaking or thinking lets you interrupt like Gemini Live!
+        if (current.assistantState == AssistantState.SPEAKING || current.assistantState == AssistantState.THINKING) {
+            activePromptJob?.cancel()
+            voiceOutput.stop()
+            restartListenJob?.cancel()
+            consecutiveRetries = 0
+            _uiState.update {
+                it.copy(
+                    isSessionEnded = false,
+                    isSendingMessage = false,
+                    isGreetingWave = false,
+                    isContinuousSessionActive = it.continuousListeningEnabled,
+                    assistantState = AssistantState.LISTENING,
+                    liveTranscript = "",
+                    statusNotice = null
+                )
+            }
+            if (shouldUseCloudSilentMic()) {
+                startSilentCloudMicLoop()
+            } else {
+                voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
+            }
+            return
+        }
+
         if (current.assistantState == AssistantState.LISTENING || current.isContinuousSessionActive) {
+            wasListeningBeforeBackground = false
             stopContinuousSession("Listening stopped.")
             return
         }
         restartListenJob?.cancel()
         consecutiveRetries = 0
+        preferSystemSttUntilMs = 0L // Fresh tap retries fast cloud STT first!
         voiceOutput.stop()
         _uiState.update {
             it.copy(
@@ -811,45 +914,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // Prefer 100% BEEP-FREE SilentVoiceCapture (AudioRecord + Gemini audio transcription) when Gemini key exists!
-        if (geminiKeyOrEmpty().isNotBlank()) {
-            silentMic.startLoop(
-                apiKeyProvider = { geminiKeyOrEmpty() },
-                onRmsLevel = { level ->
-                    viewModelScope.launch {
-                        if (_uiState.value.assistantState == AssistantState.LISTENING) {
-                            _uiState.update { it.copy(audioLevel = level) }
-                        }
-                    }
-                },
-                onHearingSpeech = {
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
-                    }
-                },
-                onTranscribing = {
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = "समझ रही हूँ...") }
-                    }
-                },
-                onUtteranceCaptured = { transcript ->
-                    viewModelScope.launch {
-                        _uiState.update { it.copy(liveTranscript = transcript) }
-                        handleUserPrompt(transcript)
-                    }
-                },
-                onStatusError = { err ->
-                    viewModelScope.launch {
-                        _uiState.update {
-                            it.copy(
-                                statusNotice = err,
-                                isContinuousSessionActive = false,
-                                assistantState = AssistantState.IDLE
-                            )
-                        }
-                    }
-                }
-            )
+        // Prefer 100% BEEP-FREE SilentVoiceCapture (AudioRecord + Gemini Flash-Lite / Groq Whisper)
+        if (shouldUseCloudSilentMic()) {
+            startSilentCloudMicLoop()
         } else {
             voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
         }
@@ -866,12 +933,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         val text = rawText.trim()
         if (text.isEmpty()) return
         restartListenJob?.cancel()
+        silentMic.stop()
         voiceInput.cancel()
         voiceOutput.stop()
         handleUserPrompt(text)
     }
 
     private fun handleUserPrompt(prompt: String) {
+        activePromptJob?.cancel()
+        silentMic.stop()
         val nowLabel = LocalDateTime.now().format(msgTimeFormatter)
         val savedUserMsg = memoryStore.saveChatMessage(ChatSender.USER, prompt, nowLabel)
         val priorHistory = _uiState.value.chatMessages.takeLast(8).mapNotNull { m ->
@@ -882,7 +952,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Phase 4: Explicit user-requested memory capture ("yaad rakhna..." / "remember...")
+        // 1. Explicit user-requested memory capture ("yaad rakhna..." / "remember...")
         val extractedMemory = MemoryHelper.extractMemoryToSave(prompt)
         if (extractedMemory != null) {
             memoryStore.addMemory(extractedMemory, MemoryCategory.FACT)
@@ -907,6 +977,29 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        // 2. Jarvis Direct Android Task Execution (instant, works offline too!)
+        val directAction = DeviceActionParser.parseDirectCommand(prompt)
+        if (directAction != null) {
+            val exec = DeviceActionExecutor.execute(appContext, directAction, _uiState.value.preferredName)
+            val replyMsg = memoryStore.saveChatMessage(ChatSender.MEEMO, exec.replyHindi, LocalDateTime.now().format(msgTimeFormatter))
+            _uiState.update {
+                it.copy(
+                    chatMessages = it.chatMessages + savedUserMsg + replyMsg,
+                    lastAssistantReply = exec.replyHindi,
+                    lastReplySourceBadge = exec.badge,
+                    isSendingMessage = false,
+                    liveTranscript = prompt,
+                    assistantState = if (!it.isMuted && it.isTtsReady) AssistantState.SPEAKING else AssistantState.IDLE
+                )
+            }
+            if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
+                voiceOutput.speak(exec.replyHindi)
+            } else {
+                maybeAutoRestartListening(delayMs = 520L)
+            }
+            return
+        }
+
         _uiState.update {
             it.copy(
                 chatMessages = it.chatMessages + savedUserMsg,
@@ -918,7 +1011,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        viewModelScope.launch {
+        activePromptJob = viewModelScope.launch {
             val snap = telemetryMonitor.sample()
             val isOnline = snap.networkLabel != "OFFLINE"
             val memoriesBlock = MemoryHelper.formatForSystemPrompt(_uiState.value.memories)
@@ -932,17 +1025,17 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 memoriesBlock = memoriesBlock
             )
 
-            val replyText: String
-            val badge: String
+            val rawReply: String
+            var badge: String
             val notice: String?
             when (result) {
                 is AiResult.Success -> {
-                    replyText = result.text
+                    rawReply = result.text
                     badge = result.sourceBadge
                     notice = null
                 }
                 is AiResult.Fallback -> {
-                    replyText = result.text
+                    rawReply = result.text
                     badge = result.sourceBadge
                     notice = result.reason
                     val needsKey = result.reason.contains("not configured", ignoreCase = true) ||
@@ -960,16 +1053,27 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            // 3. Execute optional structured AI task tag `[[ACTION:TYPE|ARG]]` and strip tag before speaking!
+            val (cleanReply, aiAction) = DeviceActionParser.extractAiActionTag(rawReply)
+            var finalReply = cleanReply.ifBlank { rawReply }
+            if (aiAction != null) {
+                val exec = DeviceActionExecutor.execute(appContext, aiAction, _uiState.value.preferredName)
+                badge = exec.badge
+                if (!exec.executed) {
+                    finalReply = exec.replyHindi
+                }
+            }
+
             val replyMsg = memoryStore.saveChatMessage(
                 ChatSender.MEEMO,
-                replyText,
+                finalReply,
                 LocalDateTime.now().format(msgTimeFormatter)
             )
             _uiState.update {
                 it.copy(
                     telemetry = snap,
                     chatMessages = it.chatMessages + replyMsg,
-                    lastAssistantReply = replyText,
+                    lastAssistantReply = finalReply,
                     lastReplySourceBadge = badge,
                     statusNotice = notice ?: it.statusNotice,
                     isSendingMessage = false,
@@ -981,7 +1085,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
-                voiceOutput.speak(replyText)
+                voiceOutput.speak(finalReply)
             } else {
                 maybeAutoRestartListening(delayMs = 520L)
             }
@@ -1010,6 +1114,8 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         } else {
+            wasListeningBeforeBackground = false
+            activePromptJob?.cancel()
             stopContinuousSession("Session paused. Microphone & voice released.")
             voiceOutput.stop()
             _uiState.update { it.copy(assistantState = AssistantState.PAUSED) }
@@ -1017,10 +1123,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onMinimizeTapped() {
-        _uiState.update { it.copy(statusNotice = "Floating overlay lands in Phase 5 (requires overlay permission).") }
+        _uiState.update { it.copy(statusNotice = "Enable 'Display over other apps' permission for floating avatar.") }
     }
 
     fun onEndSessionTapped() {
+        wasListeningBeforeBackground = false
+        activePromptJob?.cancel()
         stopContinuousSession("Session ended. Audio resources released.")
         voiceOutput.stop()
         _uiState.update {
@@ -1033,8 +1141,29 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppBackgrounded() {
-        if (_uiState.value.isContinuousSessionActive || _uiState.value.assistantState == AssistantState.LISTENING) {
+        val st = _uiState.value
+        if (st.isContinuousSessionActive || st.assistantState == AssistantState.LISTENING) {
+            wasListeningBeforeBackground = !st.isSessionEnded && st.assistantState != AssistantState.PAUSED
             stopContinuousSession("Paused listening in background for privacy.")
+        }
+    }
+
+    fun onAppResumed() {
+        val st = _uiState.value
+        val micGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (wasListeningBeforeBackground && micGranted && !st.isSessionEnded && st.assistantState != AssistantState.PAUSED && st.continuousListeningEnabled) {
+            wasListeningBeforeBackground = false
+            _uiState.update {
+                it.copy(
+                    statusNotice = null,
+                    isContinuousSessionActive = true,
+                    assistantState = AssistantState.IDLE
+                )
+            }
+            maybeAutoRestartListening(delayMs = 400L)
         }
     }
 

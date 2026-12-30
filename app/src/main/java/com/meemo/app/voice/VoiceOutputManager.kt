@@ -203,8 +203,11 @@ class VoiceOutputManager(
     }
 
     fun speak(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
+        val clean = VoiceProsody.sanitizeForSpeech(text)
+        if (clean.isEmpty()) {
+            onSpeakingChanged(false)
+            return
+        }
         stop()
 
         if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
@@ -232,9 +235,11 @@ class VoiceOutputManager(
                 playAudioFile(audioFile)
             }.onFailure { err ->
                 val msg = err.message.orEmpty()
-                val isQuotaOrNet = msg.contains("429") || msg.contains("404") ||
-                    msg.contains("quota", true) || msg.contains("UnknownHost", true)
-                if (fallbackToOfflineOnQuota && isReady && isQuotaOrNet) {
+                val isTransientOrQuota = msg.contains("429") || msg.contains("404") ||
+                    msg.contains("500") || msg.contains("502") || msg.contains("503") || msg.contains("504") ||
+                    msg.contains("quota", true) || msg.contains("UnknownHost", true) ||
+                    msg.contains("Timeout", true) || msg.contains("ConnectException", true)
+                if (fallbackToOfflineOnQuota && isReady && isTransientOrQuota) {
                     onBadgeChanged("VOICE • FEMALE OFFLINE")
                     speakWithAndroidHd(clean)
                 } else {
@@ -419,7 +424,8 @@ class VoiceOutputManager(
         val chosen = if (selectedVoiceName.isNotBlank()) {
             cachedVoices.firstOrNull { it.name == selectedVoiceName }
         } else {
-            cachedVoices.firstOrNull()
+            // Prefer an installed local female voice first so offline fallback ALWAYS speaks reliably!
+            cachedVoices.firstOrNull { !it.isNetworkConnectionRequired } ?: cachedVoices.firstOrNull()
         }
 
         if (chosen != null) {

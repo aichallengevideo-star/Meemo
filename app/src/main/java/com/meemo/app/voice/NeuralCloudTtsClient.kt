@@ -14,26 +14,47 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Zero-dependency HTTPS client for ultra-natural human female neural voices:
- * - Gemini Native TTS (`gemini-2.5-flash-preview-tts`, free tier at aistudio.google.com, Aoede/Leda/Kore/Zephyr)
+ * - Gemini Native TTS (`gemini-2.5-flash-preview-tts`, free tier at aistudio.google.com, Leda/Aoede/Kore/Zephyr)
  * - ElevenLabs (`/v1/text-to-speech/{voiceId}`, Sarah)
  * - OpenAI-compatible (`/audio/speech`, nova/shimmer/Kokoro/XTTS)
  */
 class NeuralCloudTtsClient(private val context: Context) {
+
+    private val fileSlot = AtomicInteger(0)
 
     suspend fun synthesizeToTempFile(
         text: String,
         config: CloudTtsConfig,
         mood: VoiceMood
     ): Result<File> = withContext(Dispatchers.IO) {
+        val cleanText = VoiceProsody.sanitizeForSpeech(text)
+        if (cleanText.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Empty speech text"))
         when (config.provider) {
-            CloudTtsProvider.GEMINI_TTS -> synthesizeGemini(text, config, mood)
-            CloudTtsProvider.ELEVENLABS -> synthesizeBinaryAudio(text, config, mood, isElevenLabs = true)
-            CloudTtsProvider.OPENAI_COMPAT -> synthesizeBinaryAudio(text, config, mood, isElevenLabs = false)
+            CloudTtsProvider.GEMINI_TTS -> synthesizeGeminiWithRetry(cleanText, config, mood)
+            CloudTtsProvider.ELEVENLABS -> synthesizeBinaryAudio(cleanText, config, mood, isElevenLabs = true)
+            CloudTtsProvider.OPENAI_COMPAT -> synthesizeBinaryAudio(cleanText, config, mood, isElevenLabs = false)
             CloudTtsProvider.SYSTEM_HD -> Result.failure(IllegalStateException("Cloud TTS disabled"))
         }
+    }
+
+    private fun synthesizeGeminiWithRetry(
+        text: String,
+        config: CloudTtsConfig,
+        mood: VoiceMood
+    ): Result<File> {
+        val first = synthesizeGemini(text, config, mood)
+        if (first.isSuccess) return first
+        val msg = first.exceptionOrNull()?.message.orEmpty()
+        val retryable = msg.contains("503") || msg.contains("500") || msg.contains("502") ||
+            msg.contains("504") || msg.contains("Timeout", true)
+        if (retryable) {
+            return synthesizeGemini(text, config, mood)
+        }
+        return first
     }
 
     private fun synthesizeGemini(
@@ -53,8 +74,8 @@ class NeuralCloudTtsClient(private val context: Context) {
 
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 25_000
+                connectTimeout = 9_000
+                readTimeout = 16_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
@@ -77,7 +98,8 @@ class NeuralCloudTtsClient(private val context: Context) {
                 ?: return Result.failure(RuntimeException("No audio returned by Leda"))
             val rawAudio = Base64.decode(b64, Base64.DEFAULT)
             val wavBytes = VoiceProsody.pcm24kMonoToWav(rawAudio, sampleRate = 24_000)
-            val outFile = File(context.cacheDir, "meemo_neural_reply.wav")
+            val slot = (fileSlot.incrementAndGet() and 0x3)
+            val outFile = File(context.cacheDir, "meemo_neural_reply_$slot.wav")
             outFile.writeBytes(wavBytes)
             Result.success(outFile)
         } catch (e: Exception) {
@@ -145,7 +167,8 @@ class NeuralCloudTtsClient(private val context: Context) {
                 return Result.failure(RuntimeException("Neural TTS HTTP $code"))
             }
 
-            val outFile = File(context.cacheDir, "meemo_neural_reply.mp3")
+            val slot = (fileSlot.incrementAndGet() and 0x3)
+            val outFile = File(context.cacheDir, "meemo_neural_reply_$slot.mp3")
             conn.inputStream.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
             }
