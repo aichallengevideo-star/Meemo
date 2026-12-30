@@ -9,14 +9,13 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.util.Locale
 
 /**
- * Lifecycle-safe wrapper around Android [SpeechRecognizer] (main thread).
- * Supports:
- * - Optional short-window beep suppression via guarded AudioManager mute/unmute
- * - Continuous hands-free restart signaling (distinguishes silent no-match timeouts from real errors)
- * - Normalized RMS audio levels (0f..1f) coupled to MEEMO's glowing orb
+ * Lifecycle-safe Android [SpeechRecognizer] wrapper with:
+ * - Full Android 12–16 error code handling (including code 11 = ERROR_SERVER_DISCONNECTED!)
+ * - Automatic fresh instance rebuild on disconnects so continuous listening keeps working
+ * - Short-window guarded beep suppression via AudioManager mute/unmute
+ * - Defaults to `hi-IN` (Hindi + Hinglish + English friendly recognition on Indian devices)
  */
 class VoiceInputManager(
     private val context: Context,
@@ -47,7 +46,7 @@ class VoiceInputManager(
 
     fun startListening(
         suppressBeep: Boolean = true,
-        languageTag: String = Locale.getDefault().toLanguageTag()
+        languageTag: String = "hi-IN"
     ) {
         mainHandler.post {
             if (!isAvailable) {
@@ -55,6 +54,7 @@ class VoiceInputManager(
                 onEnded()
                 return@post
             }
+            // Always destroy any stale recognizer cleanly (crucial after Android code 11 server disconnect!)
             stopInternal(notifyEnd = false)
             try {
                 if (suppressBeep) {
@@ -66,18 +66,19 @@ class VoiceInputManager(
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
                 }
                 isListening = true
                 sr.startListening(intent)
             } catch (e: Exception) {
                 restoreBeepStreams()
                 isListening = false
-                onError("Couldn't start microphone: ${e.message ?: "unknown error"}", false)
+                onError("Couldn't start microphone: ${e.message ?: "unknown error"}", true)
                 onEnded()
             }
         }
@@ -96,15 +97,11 @@ class VoiceInputManager(
     }
 
     fun cancel() {
-        mainHandler.post {
-            stopInternal(notifyEnd = true)
-        }
+        mainHandler.post { stopInternal(notifyEnd = true) }
     }
 
     fun release() {
-        mainHandler.post {
-            stopInternal(notifyEnd = false)
-        }
+        mainHandler.post { stopInternal(notifyEnd = false) }
     }
 
     private fun stopInternal(notifyEnd: Boolean) {
@@ -122,11 +119,6 @@ class VoiceInputManager(
         if (notifyEnd && wasListening) onEnded()
     }
 
-    /**
-     * Android's SpeechRecognizer beep is usually routed through STREAM_MUSIC / STREAM_NOTIFICATION /
-     * STREAM_SYSTEM. We mute only those streams that are currently unmuted for the brief startup window
-     * and restore them immediately once ready (or within 1.1s safety timeout) so audio is never stuck muted.
-     */
     private fun muteBeepStreamsTemporarily() {
         val am = audioManager ?: return
         if (beepMuted) return
@@ -145,7 +137,6 @@ class VoiceInputManager(
                     mutedStreams.add(stream)
                 }
             } catch (_: SecurityException) {
-                // DND or OEM policy may restrict muting a specific stream — skip safely.
             } catch (_: Exception) {
             }
         }
@@ -176,7 +167,6 @@ class VoiceInputManager(
 
     private fun createListener() = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            // Delay restore slightly so OEM beep burst finishes silently
             mainHandler.postDelayed({ restoreBeepStreams() }, 180L)
             onReady()
         }
@@ -200,22 +190,42 @@ class VoiceInputManager(
             restoreBeepStreams()
             isListening = false
             onRmsLevel(0f)
-            val isSilentRetryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            // Code 11 = ERROR_SERVER_DISCONNECTED (very common on Android 12–16!)
+            // Recover silently by destroying & rebuilding SpeechRecognizer in continuous mode.
+            val isRecoverable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                error == 11 || // ERROR_SERVER_DISCONNECTED
+                error == 10    // ERROR_TOO_MANY_REQUESTS (handled with backoff)
+
             val msg = when (error) {
-                SpeechRecognizer.ERROR_AUDIO -> "Audio recording error. Check microphone availability."
+                SpeechRecognizer.ERROR_AUDIO -> "माइक ऑडियो में दिक्कत आई।"
                 SpeechRecognizer.ERROR_CLIENT -> ""
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required to listen."
-                SpeechRecognizer.ERROR_NETWORK -> "Network error during speech recognition."
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition timed out."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "सुनने के लिए माइक permission चाहिए।"
+                SpeechRecognizer.ERROR_NETWORK -> "Speech network error."
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech timeout — reconnecting..."
                 SpeechRecognizer.ERROR_NO_MATCH -> "No speech matched."
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech engine is busy."
-                SpeechRecognizer.ERROR_SERVER -> "Speech service error. Try Chat."
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech engine busy — reconnecting..."
+                SpeechRecognizer.ERROR_SERVER -> "Speech server error — retrying..."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected."
+                10 -> "Speech rate limit — pausing briefly..."
+                11 -> "Speech server disconnected — auto-reconnecting..."
+                12 -> "Selected speech language not installed on device."
+                13 -> "Speech language pack not downloaded."
                 else -> "Speech recognition unavailable (code $error)."
             }
+
+            // Destroy stale binder immediately after server disconnect/busy
+            try {
+                recognizer?.destroy()
+            } catch (_: Exception) {
+            } finally {
+                recognizer = null
+            }
+
             if (msg.isNotEmpty()) {
-                onError(msg, isSilentRetryable)
+                onError(msg, isRecoverable)
             }
             onEnded()
         }

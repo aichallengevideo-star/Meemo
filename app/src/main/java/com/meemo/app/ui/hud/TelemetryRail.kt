@@ -67,7 +67,7 @@ fun TelemetryRail(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // CARD 1: RAM (Arc Ring + Sparkline Graph)
         SciFiModuleCard(accent = ramColor) {
@@ -317,7 +317,7 @@ private fun SciFiModuleCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
+                .padding(horizontal = 7.dp, vertical = 5.dp),
             content = content
         )
     }

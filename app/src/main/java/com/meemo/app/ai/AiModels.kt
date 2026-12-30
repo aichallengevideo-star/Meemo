@@ -1,7 +1,7 @@
 package com.meemo.app.ai
 
 /**
- * Provider-agnostic AI configuration and routing types for MEEMO Phase 3.
+ * Provider-agnostic AI configuration and routing types for MEEMO Phase 3+.
  * Never embeds provider API keys in source or APK resources.
  */
 enum class AiMode(val label: String) {
@@ -16,6 +16,12 @@ enum class AiProviderPreset(
     val defaultModel: String,
     val hint: String
 ) {
+    GEMINI(
+        label = "GEMINI",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        defaultModel = "gemini-2.5-flash",
+        hint = "Google AI Studio OpenAI-compatible endpoint (free limits apply)."
+    ),
     GROQ(
         label = "GROQ",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
@@ -28,12 +34,6 @@ enum class AiProviderPreset(
         defaultModel = "meta-llama/llama-3.2-3b-instruct:free",
         hint = "Free ':free' models available (quota limits apply)."
     ),
-    GEMINI(
-        label = "GEMINI",
-        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-        defaultModel = "gemini-2.0-flash",
-        hint = "Google AI Studio OpenAI-compatible endpoint (free limits apply)."
-    ),
     CUSTOM(
         label = "CUSTOM",
         defaultBaseUrl = "http://127.0.0.1:3000/v1",
@@ -44,9 +44,9 @@ enum class AiProviderPreset(
 
 data class AiConfig(
     val mode: AiMode = AiMode.HYBRID,
-    val preset: AiProviderPreset = AiProviderPreset.GROQ,
-    val baseUrl: String = AiProviderPreset.GROQ.defaultBaseUrl,
-    val model: String = AiProviderPreset.GROQ.defaultModel,
+    val preset: AiProviderPreset = AiProviderPreset.GEMINI,
+    val baseUrl: String = AiProviderPreset.GEMINI.defaultBaseUrl,
+    val model: String = AiProviderPreset.GEMINI.defaultModel,
     val apiKey: String = ""
 ) {
     val isCloudConfigured: Boolean
@@ -55,14 +55,14 @@ data class AiConfig(
 }
 
 data class AiMessage(
-    val role: String, // "system" | "user" | "assistant"
+    val role: String,
     val content: String
 )
 
 sealed class AiResult {
     data class Success(
         val text: String,
-        val sourceBadge: String // e.g. "CLOUD • GROQ", "LOCAL • DIAG"
+        val sourceBadge: String
     ) : AiResult()
 
     data class Fallback(

@@ -1,7 +1,10 @@
 package com.meemo.app.ui.hud
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +67,7 @@ fun CommandDock(
     onPauseOrResumeClick: () -> Unit,
     onMinimizeClick: () -> Unit,
     onEndClick: () -> Unit,
+    bootStage: Int = 6,
     modifier: Modifier = Modifier
 ) {
     val dockShape = CutCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
@@ -92,8 +96,8 @@ fun CommandDock(
                 )
             )
             .border(1.dp, MeemoColors.CyanCore.copy(alpha = 0.36f), dockShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         // 1. COMMS & TRANSCRIPT CARD
         Column(
@@ -268,103 +272,124 @@ fun CommandDock(
             }
         }
 
-        // 2. HERO PRIMARY CONTROL BAR (VOICE — HERO MIC — CHAT)
+        // 2. HERO PRIMARY CONTROL BAR (VOICE — HERO MIC — CHAT) with choreographed boot reveal
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DockIconTile(
-                label = when {
-                    uiState.assistantState == AssistantState.SPEAKING -> "STOP"
-                    uiState.isMuted -> "MUTED"
-                    else -> "VOICE"
-                },
-                accent = when {
-                    uiState.assistantState == AssistantState.SPEAKING -> MeemoColors.DangerCoral
-                    uiState.isMuted -> MeemoColors.MutedSlate
-                    else -> MeemoColors.AmberAccent
-                },
-                isActive = !uiState.isMuted || uiState.assistantState == AssistantState.SPEAKING,
-                onClick = onVoiceClick,
+            AnimatedVisibility(
+                visible = bootStage >= 3,
+                enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.8f),
                 modifier = Modifier.weight(1f)
-            ) { col ->
-                SpeakerIcon(color = col, muted = uiState.isMuted)
-            }
-
-            // Center HERO circular MIC orb button
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                micAccent.copy(alpha = if (isListening) 0.42f else 0.22f),
-                                MeemoColors.BgVoid
-                            )
-                        )
-                    )
-                    .border(
-                        width = if (isListening) 2.2.dp else 1.5.dp,
-                        color = micAccent,
-                        shape = CircleShape
-                    )
-                    .clickable(onClick = onMicClick)
-                    .semantics { contentDescription = if (isListening) "Stop listening" else "Start listening" },
-                contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MicIcon(
-                        color = if (isListening) MeemoColors.IceWhite else micAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    Text(
-                        text = if (isListening) "ON" else "MIC",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 8.sp,
-                        letterSpacing = 0.8.sp,
-                        color = if (isListening) MeemoColors.IceWhite else micAccent
-                    )
+                DockIconTile(
+                    label = when {
+                        uiState.assistantState == AssistantState.SPEAKING -> "STOP"
+                        uiState.isMuted -> "MUTED"
+                        else -> "VOICE"
+                    },
+                    accent = when {
+                        uiState.assistantState == AssistantState.SPEAKING -> MeemoColors.DangerCoral
+                        uiState.isMuted -> MeemoColors.MutedSlate
+                        else -> MeemoColors.AmberAccent
+                    },
+                    isActive = !uiState.isMuted || uiState.assistantState == AssistantState.SPEAKING,
+                    onClick = onVoiceClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) { col ->
+                    SpeakerIcon(color = col, muted = uiState.isMuted)
                 }
             }
 
-            DockIconTile(
-                label = if (uiState.chatMessages.isNotEmpty()) "CHAT (${uiState.chatMessages.size})" else "CHAT",
-                accent = MeemoColors.CyanElectric,
-                isActive = showChatActive,
-                onClick = onChatClick,
+            AnimatedVisibility(
+                visible = bootStage >= 4,
+                enter = fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.65f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    micAccent.copy(alpha = if (isListening) 0.42f else 0.22f),
+                                    MeemoColors.BgVoid
+                                )
+                            )
+                        )
+                        .border(
+                            width = if (isListening) 2.2.dp else 1.5.dp,
+                            color = micAccent,
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onMicClick)
+                        .semantics { contentDescription = if (isListening) "Stop listening" else "Start listening" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        MicIcon(
+                            color = if (isListening) MeemoColors.IceWhite else micAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = if (isListening) "ON" else "MIC",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 7.5.sp,
+                            letterSpacing = 0.8.sp,
+                            color = if (isListening) MeemoColors.IceWhite else micAccent
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = bootStage >= 5,
+                enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.8f),
                 modifier = Modifier.weight(1f)
-            ) { col ->
-                ChatIcon(color = col)
+            ) {
+                DockIconTile(
+                    label = if (uiState.chatMessages.isNotEmpty()) "CHAT (${uiState.chatMessages.size})" else "CHAT",
+                    accent = MeemoColors.CyanElectric,
+                    isActive = showChatActive,
+                    onClick = onChatClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) { col ->
+                    ChatIcon(color = col)
+                }
             }
         }
 
         // 3. COMPACT SESSION UTILITY BAR
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedVisibility(
+            visible = bootStage >= 5,
+            enter = fadeIn(tween(300))
         ) {
-            UtilityChip(
-                label = if (uiState.assistantState == AssistantState.PAUSED) "RESUME" else "PAUSE",
-                accent = MeemoColors.CyanElectric,
-                onClick = onPauseOrResumeClick,
-                modifier = Modifier.weight(1f)
-            )
-            UtilityChip(
-                label = "MINIMIZE",
-                accent = MeemoColors.MutedSlate,
-                onClick = onMinimizeClick,
-                modifier = Modifier.weight(1f)
-            )
-            UtilityChip(
-                label = "END",
-                accent = MeemoColors.DangerCoral,
-                onClick = onEndClick,
-                modifier = Modifier.weight(0.9f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                UtilityChip(
+                    label = if (uiState.assistantState == AssistantState.PAUSED) "RESUME" else "PAUSE",
+                    accent = MeemoColors.CyanElectric,
+                    onClick = onPauseOrResumeClick,
+                    modifier = Modifier.weight(1f)
+                )
+                UtilityChip(
+                    label = "MINIMIZE",
+                    accent = MeemoColors.MutedSlate,
+                    onClick = onMinimizeClick,
+                    modifier = Modifier.weight(1f)
+                )
+                UtilityChip(
+                    label = "END",
+                    accent = MeemoColors.DangerCoral,
+                    onClick = onEndClick,
+                    modifier = Modifier.weight(0.9f)
+                )
+            }
         }
     }
 }
@@ -382,7 +407,7 @@ private fun DockIconTile(
     val contentCol = if (isActive) MeemoColors.IceWhite else accent
     Box(
         modifier = modifier
-            .height(50.dp)
+            .height(44.dp)
             .clip(shape)
             .background(if (isActive) accent.copy(alpha = 0.22f) else MeemoColors.BgVoid.copy(alpha = 0.55f))
             .border(1.dp, if (isActive) accent else accent.copy(alpha = 0.45f), shape)
@@ -418,7 +443,7 @@ private fun UtilityChip(
     val shape = RoundedCornerShape(7.dp)
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(31.dp)
             .clip(shape)
             .background(MeemoColors.BgVoid.copy(alpha = 0.5f))
             .border(0.9.dp, accent.copy(alpha = 0.46f), shape)

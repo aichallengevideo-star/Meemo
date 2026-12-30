@@ -42,6 +42,6 @@ class Phase2Test {
 
         val batReply = LocalAssistantEngine.respond("battery status", "Sanjay", sample)
         assertTrue(batReply.contains("12%"))
-        assertTrue(batReply.contains("charger"))
+        assertTrue(batReply.contains("चार्जर") || batReply.contains("charger"))
     }
 }

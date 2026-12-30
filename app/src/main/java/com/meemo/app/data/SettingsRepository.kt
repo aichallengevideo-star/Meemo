@@ -68,9 +68,13 @@ class SettingsRepository(private val context: Context) {
         } ?: AiMode.HYBRID
         val preset = prefs[Keys.AI_PRESET]?.let { raw ->
             AiProviderPreset.entries.firstOrNull { it.name == raw }
-        } ?: AiProviderPreset.GROQ
+        } ?: AiProviderPreset.GEMINI
         val baseUrl = prefs[Keys.AI_BASE_URL] ?: preset.defaultBaseUrl
-        val model = prefs[Keys.AI_MODEL] ?: preset.defaultModel
+        val rawModel = prefs[Keys.AI_MODEL] ?: preset.defaultModel
+        // Auto-upgrade legacy gemini-2.0-flash configs to active gemini-2.5-flash
+        val model = if (preset == AiProviderPreset.GEMINI && rawModel == "gemini-2.0-flash") {
+            "gemini-2.5-flash"
+        } else rawModel
         val encKey = prefs[Keys.AI_API_KEY_ENC].orEmpty()
         val apiKey = if (encKey.isNotEmpty()) SecureKeyStore.decrypt(encKey) else ""
 

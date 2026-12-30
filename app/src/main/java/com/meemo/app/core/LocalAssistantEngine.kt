@@ -5,9 +5,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Honest Phase 2 local responder before Phase 3 connects the hybrid Cloud/Local AI Router.
- * Answers greetings, time/date, and live hardware telemetry questions (RAM, ROM, CPU, battery)
- * in MEEMO's warm, empathetic female persona — never fakes cloud AI knowledge.
+ * Warm, caring Hindi-first local companion engine (handles real hardware telemetry,
+ * time/date, greetings, and honest offline fallback when Cloud AI isn't reachable).
  */
 object LocalAssistantEngine {
 
@@ -21,63 +20,66 @@ object LocalAssistantEngine {
         now: LocalDateTime = LocalDateTime.now()
     ): String {
         val q = userText.trim().lowercase(Locale.ENGLISH)
-        val namePart = if (preferredName.isNotBlank()) ", $preferredName" else ""
+        val namePart = if (preferredName.isNotBlank()) " $preferredName" else ""
 
         return when {
             q.isBlank() ->
-                "I'm listening$namePart. Say or type anything and I'll do my best to help."
+                "जी$namePart, मैं सुन रही हूँ — बताइए, आज क्या बात करनी है?"
 
-            containsAny(q, "hi", "hello", "hey", "namaste", "good morning", "good evening", "good afternoon") ->
-                "Hello$namePart! It's so good to hear from you. How are you feeling today?"
+            containsAny(q, "hindi mein", "hindi me", "hindi bolo", "हिंदी") ->
+                "बिल्कुल$namePart! अब से मैं आपसे प्यार से हिंदी में ही बात करूँगी। बताइए, मैं आपकी क्या मदद करूँ?"
 
-            containsAny(q, "who are you", "your name", "tum kaun", "kaun ho", "about you") ->
-                "I'm MEEMO, your personal AI companion. Right now my Phase 2 voice and local diagnostics are live, and my full AI brain arrives in Phase 3."
+            containsAny(q, "hi", "hello", "hey", "namaste", "good morning", "good evening", "good afternoon", "नमस्ते", "हैलो") ->
+                "नमस्ते$namePart! आपकी आवाज़ सुनकर बहुत अच्छा लगा। बताइए, आपका दिन कैसा जा रहा है?"
 
-            containsAny(q, "ram", "memory") -> {
+            containsAny(q, "who are you", "your name", "tum kaun", "kaun ho", "about you", "तुम कौन") ->
+                "मैं MEEMO हूँ$namePart, आपकी प्यारी AI दोस्त। मेरे सारे सिस्टम्स, लाइव मॉनिटरिंग और मेमोरी तैयार हैं!"
+
+            containsAny(q, "ram", "memory", "रैम") -> {
                 val used = TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)
                 val total = TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)
-                "Right now your device is using $used GB out of $total GB RAM (${telemetry.ramPercent}%)."
+                "अभी आपके फ़ोन की RAM $used GB / $total GB इस्तेमाल हो रही है (${telemetry.ramPercent}%)."
             }
 
-            containsAny(q, "rom", "storage", "space", "disk") -> {
+            containsAny(q, "rom", "storage", "space", "disk", "स्टोरेज") -> {
                 val used = TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)
                 val total = TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)
-                "Storage is at $used GB used out of $total GB (${telemetry.romPercent}%)."
+                "स्टोरेज अभी $used GB / $total GB भरा है (${telemetry.romPercent}%)."
             }
 
-            containsAny(q, "cpu", "processor", "chip", "core") -> {
-                val freqPart = telemetry.cpuFreqMhz?.let { " at ${it} MHz" }.orEmpty()
-                "Your processor is ${telemetry.processorLabel} with ${telemetry.cpuCores} cores, running around ${telemetry.cpuPercent}% (${telemetry.cpuSourceLabel})$freqPart."
+            containsAny(q, "cpu", "processor", "chip", "core", "प्रोसेसर") -> {
+                val freqPart = telemetry.cpuFreqMhz?.let { " @ ${it} MHz" }.orEmpty()
+                "आपका प्रोसेसर ${telemetry.processorLabel} है, ${telemetry.cpuCores} cores, लगभग ${telemetry.cpuPercent}% लोड$freqPart."
             }
 
-            containsAny(q, "battery", "charge", "charging", "temp", "power") -> {
-                val chargeNote = if (telemetry.batteryCharging) "and charging" else "on battery power"
+            containsAny(q, "battery", "charge", "charging", "temp", "power", "बैटरी") -> {
+                val chargeNote = if (telemetry.batteryCharging) "और चार्ज हो रही है" else "बैटरी पर चल रहा है"
                 val lowWarning = if (!telemetry.batteryCharging && telemetry.batteryPercent <= 15) {
-                    " You might want to plug in your charger soon$namePart."
+                    " कृपया जल्दी चार्जर लगा लीजिएगा$namePart।"
                 } else ""
-                "Battery is at ${telemetry.batteryPercent}% $chargeNote (${String.format(Locale.ENGLISH, "%.1f", telemetry.batteryTempC)}°C).$lowWarning"
+                "बैटरी अभी ${telemetry.batteryPercent}% है $chargeNote (${String.format(Locale.ENGLISH, "%.1f", telemetry.batteryTempC)}°C).$lowWarning"
             }
 
-            containsAny(q, "time", "samay", "clock", "baje") ->
-                "It's ${now.format(timeFmt)} right now$namePart."
+            containsAny(q, "time", "samay", "clock", "baje", "समय", "बजे") ->
+                "अभी समय हुआ है ${now.format(timeFmt)}$namePart।"
 
-            containsAny(q, "date", "day", "today", "aaj", "tarikh") ->
-                "Today is ${now.format(dateFmt)}."
+            containsAny(q, "date", "day", "today", "aaj", "tarikh", "आज", "तारीख") ->
+                "आज ${now.format(dateFmt)} है।"
 
-            containsAny(q, "status", "system", "diagnostic", "stats", "uptime") -> {
+            containsAny(q, "status", "system", "diagnostic", "stats", "uptime", "स्टेटस") -> {
                 val ram = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)} GB"
                 val rom = "${TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)} GB"
-                "All local systems look steady$namePart. RAM $ram, storage $rom, CPU ${telemetry.cpuPercent}%, battery ${telemetry.batteryPercent}%, network ${telemetry.networkLabel}, uptime ${TelemetryFormatter.formatUptime(telemetry.uptimeMs)}."
+                "सब सिस्टम बढ़िया चल रहे हैं$namePart! RAM $ram, स्टोरेज $rom, CPU ${telemetry.cpuPercent}%, बैटरी ${telemetry.batteryPercent}%, नेटवर्क ${telemetry.networkLabel}."
             }
 
-            containsAny(q, "thank", "thanks", "shukriya", "dhanyawad") ->
-                "Always happy to help$namePart! I'm right here whenever you need me."
+            containsAny(q, "thank", "thanks", "shukriya", "dhanyawad", "धन्यवाद", "शुक्रिया") ->
+                "अरे कोई बात नहीं$namePart! मैं हमेशा आपके लिए यहीं हूँ।"
 
-            containsAny(q, "bye", "good night", "sleep") ->
-                "Take care$namePart. Rest well — I'll be waiting right here when you return."
+            containsAny(q, "bye", "good night", "sleep", "बाय") ->
+                "अपना ख़याल रखना$namePart! आराम कीजिए, मैं यहीं आपका इंतज़ार करूँगी।"
 
             else ->
-                "I heard you$namePart: \"${userText.trim()}\". Right now I'm running in local Phase 2 mode, so I can check your RAM, ROM, CPU, battery, time, and date. Full AI conversations unlock in Phase 3!"
+                "मैंने सुना$namePart: \"${userText.trim()}\"। अभी मैं लोकल मोड में हूँ — RAM, ROM, CPU, बैटरी, समय और मेमोरी तुरंत बता सकती हूँ। ऑनलाइन AI से बात करने के लिए Setup में Gemini key चेक कर लें।"
         }
     }
 

@@ -89,6 +89,7 @@ fun HudBackground(modifier: Modifier = Modifier) {
 fun TopStatusStrip(
     state: AssistantState,
     clockText: String,
+    onMemoryClick: () -> Unit = {},
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -131,26 +132,37 @@ fun TopStatusStrip(
                     color = MeemoColors.CyanCore
                 )
                 Text(
-                    text = "COMPANION • PHASE 3 AI",
+                    text = "COMPANION • PHASE 4 AI+MEM",
                     style = MaterialTheme.typography.labelSmall,
                     color = MeemoColors.TextSecondary
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatePill(state = state)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StatePill(state = state)
 
-                Column(horizontalAlignment = Alignment.End) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = clockText,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    letterSpacing = 1.2.sp,
+                    color = MeemoColors.IceWhite
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = clockText,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        letterSpacing = 1.4.sp,
-                        color = MeemoColors.IceWhite
+                        text = "MEM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MeemoColors.AmberSoft,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onMemoryClick)
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                            .semantics { contentDescription = "Open MEEMO memory" }
                     )
                     Text(
                         text = "SETUP",
@@ -159,11 +171,12 @@ fun TopStatusStrip(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .clickable(onClick = onSettingsClick)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
                             .semantics { contentDescription = "Open MEEMO settings" }
                     )
                 }
             }
+        }
         }
     }
 }

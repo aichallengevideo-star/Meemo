@@ -23,7 +23,8 @@ class CloudOpenAiCompatProvider : AiProvider {
         history: List<AiMessage>,
         preferredName: String,
         telemetry: DeviceTelemetry,
-        config: AiConfig
+        config: AiConfig,
+        memoriesBlock: String
     ): AiResult = withContext(Dispatchers.IO) {
         val cleanBase = config.baseUrl.trim().trimEnd('/')
         if (cleanBase.isEmpty()) {
@@ -40,7 +41,7 @@ class CloudOpenAiCompatProvider : AiProvider {
         }
 
         val messages = buildList {
-            add(AiMessage("system", buildSystemPrompt(preferredName, telemetry)))
+            add(AiMessage("system", buildSystemPrompt(preferredName, telemetry, memoriesBlock)))
             addAll(history.takeLast(8))
             add(AiMessage("user", userPrompt))
         }
@@ -119,21 +120,24 @@ class CloudOpenAiCompatProvider : AiProvider {
     }
 
     companion object {
-        fun buildSystemPrompt(preferredName: String, telemetry: DeviceTelemetry): String {
+        fun buildSystemPrompt(
+            preferredName: String,
+            telemetry: DeviceTelemetry,
+            memoriesBlock: String = ""
+        ): String {
             val nameLine = if (preferredName.isNotBlank()) {
-                "The user's preferred name is $preferredName. Address them warmly by name naturally."
+                "The user's preferred name is $preferredName. Address them warmly and affectionately by name (or respectful 'जी')."
             } else {
-                "Be warm and welcoming."
+                "Be warm, welcoming, and caring."
             }
             val ram = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)} GB (${telemetry.ramPercent}%)"
             val rom = "${TelemetryFormatter.bytesToGb(telemetry.romUsedBytes)}/${TelemetryFormatter.bytesToGb(telemetry.romTotalBytes)} GB (${telemetry.romPercent}%)"
             return """
-                You are MEEMO, a female-presenting, empathetic, emotionally expressive personal AI companion on Android.
-                Personality: warm, caring, supportive, concise, clear diction (ideal for text-to-speech), never manipulative or dependency-forming.
+                You are MEEMO, a cute, caring, lively, female-presenting personal AI companion on Android.
+                Personality: soft, warm, sweet, energetic, emotionally expressive, concise (1–3 sentences ideal for voice), never manipulative.
                 $nameLine
-                Match the user's language (English or natural Hinglish if they write in Hinglish).
-                Keep replies short and conversational (1–3 sentences unless asked for detail).
-                Current real device telemetry: RAM $ram, ROM $rom, CPU ${telemetry.cpuPercent}% (${telemetry.processorLabel}), Battery ${telemetry.batteryPercent}%${if (telemetry.batteryCharging) " charging" else ""}, Net ${telemetry.networkLabel}.
+                LANGUAGE RULE: Always reply naturally in warm, sweet **Hindi** (Devanagari script or easy conversational Hinglish) unless the user explicitly asks you to reply in English!
+                Current real device telemetry: RAM $ram, ROM $rom, CPU ${telemetry.cpuPercent}% (${telemetry.processorLabel}), Battery ${telemetry.batteryPercent}%${if (telemetry.batteryCharging) " charging" else ""}, Net ${telemetry.networkLabel}.$memoriesBlock
             """.trimIndent()
         }
 

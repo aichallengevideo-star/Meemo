@@ -1,6 +1,7 @@
 package com.meemo.app.core
 
 import com.meemo.app.ai.AiConfig
+import com.meemo.app.data.MemoryEntry
 import com.meemo.app.ui.hud.ApiKeyDialogState
 
 /**
@@ -55,7 +56,11 @@ data class HudUiState(
     val chatMessages: List<ChatMessage> = emptyList(),
     val isSendingMessage: Boolean = false,
     val showMicPermissionRationale: Boolean = false,
-    val apiKeyDialog: ApiKeyDialogState? = null
+    val apiKeyDialog: ApiKeyDialogState? = null,
+    // Phase 4: Persistent local memory & choreographed boot activation
+    val memories: List<MemoryEntry> = emptyList(),
+    val bootStage: Int = 0,
+    val isGreetingWave: Boolean = false
 ) {
     val greetingLine: String
         get() = if (preferredName.isNotBlank()) {

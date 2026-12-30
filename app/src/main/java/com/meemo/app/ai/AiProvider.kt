@@ -12,6 +12,7 @@ interface AiProvider {
         history: List<AiMessage>,
         preferredName: String,
         telemetry: DeviceTelemetry,
-        config: AiConfig
+        config: AiConfig,
+        memoriesBlock: String = ""
     ): AiResult
 }

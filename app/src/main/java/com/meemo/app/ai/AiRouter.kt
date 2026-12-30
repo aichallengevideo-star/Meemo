@@ -20,12 +20,13 @@ class AiRouter(
         preferredName: String,
         telemetry: DeviceTelemetry,
         config: AiConfig,
-        isNetworkAvailable: Boolean
+        isNetworkAvailable: Boolean,
+        memoriesBlock: String = ""
     ): AiResult {
         val isLocalCommand = isInstantLocalQuery(userPrompt)
 
         if (config.mode == AiMode.LOCAL_ONLY || (config.mode == AiMode.HYBRID && isLocalCommand)) {
-            return localProvider.generate(userPrompt, history, preferredName, telemetry, config)
+            return localProvider.generate(userPrompt, history, preferredName, telemetry, config, memoriesBlock)
         }
 
         if (!isNetworkAvailable) {
@@ -51,7 +52,7 @@ class AiRouter(
             )
         }
 
-        return when (val result = cloudProvider.generate(userPrompt, history, preferredName, telemetry, config)) {
+        return when (val result = cloudProvider.generate(userPrompt, history, preferredName, telemetry, config, memoriesBlock)) {
             is AiResult.Success -> result
             is AiResult.Fallback -> {
                 val localReply = LocalAssistantEngine.respond(userPrompt, preferredName, telemetry)

@@ -558,10 +558,10 @@ fun QuickSettingsSheet(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ModuleStatusRow("HUD, Orb & Telemetry Cards", "LIVE (Phase 1+)", MeemoColors.SuccessTeal)
+                ModuleStatusRow("HUD, Anime Girl & Telemetry", "LIVE (Phase 1+)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Continuous Voice & Chat", "LIVE (Phase 2+)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Hybrid AI Router + Keystore", "LIVE (Phase 3)", MeemoColors.SuccessTeal)
-                ModuleStatusRow("Memory Manager (Room)", "PENDING (Phase 4)", MeemoColors.AmberSoft)
+                ModuleStatusRow("Persistent Memory Manager", "LIVE (Phase 4)", MeemoColors.SuccessTeal)
                 ModuleStatusRow("Floating Sphere Overlay", "PENDING (Phase 5)", MeemoColors.AmberSoft)
                 ModuleStatusRow("Hey Meemo Wake Word", "PENDING (Phase 6)", MeemoColors.AmberSoft)
             }

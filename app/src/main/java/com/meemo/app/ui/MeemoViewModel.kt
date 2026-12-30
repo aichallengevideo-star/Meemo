@@ -1,6 +1,8 @@
 package com.meemo.app.ui
 
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.meemo.app.ai.AiConfig
@@ -17,9 +19,13 @@ import com.meemo.app.core.CloudTtsProvider
 import com.meemo.app.core.DeviceTelemetryMonitor
 import com.meemo.app.core.HudUiState
 import com.meemo.app.core.VoiceMood
+import com.meemo.app.data.MeemoMemoryStore
+import com.meemo.app.data.MemoryCategory
+import com.meemo.app.data.MemoryHelper
 import com.meemo.app.data.SettingsRepository
 import com.meemo.app.ui.hud.ApiKeyDialogState
 import com.meemo.app.ui.hud.QuickKeyProvider
+import com.meemo.app.voice.SystemSoundEffects
 import com.meemo.app.voice.VoiceInputManager
 import com.meemo.app.voice.VoiceOutputManager
 import kotlinx.coroutines.Job
@@ -27,23 +33,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val settingsRepository = SettingsRepository(application.applicationContext)
-    private val telemetryMonitor = DeviceTelemetryMonitor(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val settingsRepository = SettingsRepository(appContext)
+    private val memoryStore = MeemoMemoryStore(appContext)
+    private val telemetryMonitor = DeviceTelemetryMonitor(appContext)
     private val aiRouter = AiRouter()
 
     private val _uiState = MutableStateFlow(HudUiState())
     val uiState: StateFlow<HudUiState> = _uiState.asStateFlow()
 
-    private val messageIdSeq = AtomicLong(1L)
     private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
     private val msgTimeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH)
     private val dayNumFormatter = DateTimeFormatter.ofPattern("dd", Locale.getDefault())
@@ -51,14 +58,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private val dowFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
 
     private var restartListenJob: Job? = null
-    private var consecutiveSilentRetries = 0
-    private val maxSilentRetries = 12
+    private var bootStarted = false
+    private var pendingActivationGreeting = false
+    private var consecutiveRetries = 0
+    private val maxSilentRetries = 18
 
     private val voiceOutput = VoiceOutputManager(
-        context = application.applicationContext,
+        context = appContext,
         onReadyChanged = { ready, voices ->
             _uiState.update { state ->
-                // Voices are already sorted best-first (HD neural en-IN / hi-IN / en-US soft voices at top!)
                 val chosenName = if (state.ttsVoiceName.isBlank() && voices.isNotEmpty()) {
                     voices.first().name
                 } else state.ttsVoiceName
@@ -68,6 +76,11 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     ttsVoiceName = chosenName
                 )
             }
+            if (ready && pendingActivationGreeting) {
+                pendingActivationGreeting = false
+                val name = _uiState.value.preferredName.ifBlank { "Sir" }
+                voiceOutput.speak("System activating, Sir. All systems activated, $name. अब मैं हिंदी में बात करने के लिए तैयार हूँ।")
+            }
         },
         onSpeakingChanged = { speaking ->
             _uiState.update { state ->
@@ -76,10 +89,14 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     state.assistantState == AssistantState.SPEAKING -> AssistantState.IDLE
                     else -> state.assistantState
                 }
-                state.copy(assistantState = next, audioLevel = if (speaking) state.audioLevel else 0f)
+                state.copy(
+                    assistantState = next,
+                    audioLevel = if (speaking) state.audioLevel else 0f,
+                    isGreetingWave = if (!speaking && state.bootStage >= 6) false else state.isGreetingWave
+                )
             }
             if (!speaking) {
-                maybeAutoRestartListening(delayMs = 380L)
+                maybeAutoRestartListening(delayMs = 420L)
             }
         },
         onSpeakingPulse = { level ->
@@ -94,12 +111,12 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         },
         onError = { err ->
             _uiState.update { it.copy(statusNotice = err) }
-            maybeAutoRestartListening(delayMs = 550L)
+            maybeAutoRestartListening(delayMs = 600L)
         }
     )
 
     private val voiceInput = VoiceInputManager(
-        context = application.applicationContext,
+        context = appContext,
         onReady = {
             _uiState.update {
                 it.copy(
@@ -115,18 +132,20 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(liveTranscript = partial) }
         },
         onFinalResult = { finalText ->
-            consecutiveSilentRetries = 0
+            consecutiveRetries = 0
             _uiState.update { it.copy(liveTranscript = finalText) }
             handleUserPrompt(finalText)
         },
-        onError = { err, isSilentRetryable ->
+        onError = { err, isRecoverable ->
             val current = _uiState.value
-            if (isSilentRetryable && current.isContinuousSessionActive && current.continuousListeningEnabled) {
-                consecutiveSilentRetries++
-                if (consecutiveSilentRetries <= maxSilentRetries) {
-                    maybeAutoRestartListening(delayMs = 550L)
+            if (isRecoverable && current.isContinuousSessionActive && current.continuousListeningEnabled) {
+                consecutiveRetries++
+                if (consecutiveRetries <= maxSilentRetries) {
+                    // Longer backoff for code 11 / busy disconnects so Google Speech reconnects cleanly!
+                    val backoff = if (err.contains("disconnect", true) || err.contains("busy", true)) 950L else 550L
+                    maybeAutoRestartListening(delayMs = backoff)
                 } else {
-                    stopContinuousSession("Auto-listen paused after quiet period. Tap Mic to resume.")
+                    stopContinuousSession("Auto-listen paused. Tap Mic to resume.")
                 }
             } else {
                 _uiState.update {
@@ -157,13 +176,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isSpeechAvailable = voiceInput.isAvailable,
-                telemetry = telemetryMonitor.sample()
+                telemetry = telemetryMonitor.sample(),
+                memories = memoryStore.getAllMemories(),
+                chatMessages = memoryStore.loadRecentChatMessages(40)
             )
         }
         observeSettings()
         startClockLoop()
         startTelemetryLoop()
-        runBootReveal()
+        startBootChoreographyOnce()
     }
 
     private fun observeSettings() {
@@ -197,6 +218,107 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Choreographed sci-fi activation requested by user:
+     * 1. Plays sci-fi initializing sweep sound
+     * 2. Anime girl summons telemetry cards & buttons open one by one with ticks
+     * 3. Speaks "System activating, Sir." -> "All systems activated, <Name>. अब मैं हिंदी में बात करने के लिए तैयार हूँ।"
+     * 4. Waves happily and auto-starts continuous Hindi listening (if mic permission granted)!
+     */
+    private fun startBootChoreographyOnce() {
+        if (bootStarted) return
+        bootStarted = true
+        viewModelScope.launch {
+            val saved = settingsRepository.settingsFlow.first()
+            if (!saved.hasCompletedOnboarding) {
+                // First run: jump buttons ready so onboarding is crisp & immediate
+                _uiState.update { it.copy(bootStage = 6, assistantState = AssistantState.IDLE, isGreetingWave = true) }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    bootStage = 0,
+                    assistantState = AssistantState.BOOT,
+                    lastAssistantReply = "System activating, Sir...",
+                    lastReplySourceBadge = "SYSTEM • INIT"
+                )
+            }
+            if (!saved.isMuted) {
+                launch { SystemSoundEffects.playInitializingSweep() }
+            }
+            delay(380L)
+
+            // Stage 1: Left telemetry cards + "System activating, Sir."
+            _uiState.update { it.copy(bootStage = 1) }
+            if (!saved.isMuted) {
+                if (_uiState.value.isTtsReady) {
+                    voiceOutput.speak("System activating, Sir.")
+                } else {
+                    pendingActivationGreeting = true
+                }
+            }
+            delay(520L)
+
+            // Stage 2: Top mini gauges
+            _uiState.update { it.copy(bootStage = 2) }
+            if (!saved.isMuted) launch { SystemSoundEffects.playPanelUnlockTick(1.0f) }
+            delay(360L)
+
+            // Stage 3: VOICE tile
+            _uiState.update { it.copy(bootStage = 3) }
+            if (!saved.isMuted) launch { SystemSoundEffects.playPanelUnlockTick(1.18f) }
+            delay(320L)
+
+            // Stage 4: Center Hero MIC button
+            _uiState.update { it.copy(bootStage = 4) }
+            if (!saved.isMuted) launch { SystemSoundEffects.playPanelUnlockTick(1.36f) }
+            delay(340L)
+
+            // Stage 5: CHAT + PAUSE / MINIMIZE / END bar
+            _uiState.update { it.copy(bootStage = 5) }
+            if (!saved.isMuted) launch { SystemSoundEffects.playPanelUnlockTick(1.52f) }
+            delay(480L)
+
+            // Stage 6: All systems activated! Wave + chime + Hindi greeting!
+            val userName = saved.preferredName.ifBlank { "Sir" }
+            val readyMsg = "All systems activated, $userName! अब मैं हिंदी में बात करने के लिए तैयार हूँ। बताइए, आज क्या मदद करूँ?"
+            _uiState.update {
+                it.copy(
+                    bootStage = 6,
+                    isGreetingWave = true,
+                    lastAssistantReply = readyMsg,
+                    lastReplySourceBadge = if (saved.aiConfig.isCloudConfigured) "READY • ${saved.aiConfig.preset.label}" else "READY • LOCAL",
+                    assistantState = if (!saved.isMuted && _uiState.value.isTtsReady) AssistantState.SPEAKING else AssistantState.IDLE
+                )
+            }
+            if (!saved.isMuted) {
+                SystemSoundEffects.playAllActivatedChord()
+                if (_uiState.value.isTtsReady) {
+                    voiceOutput.speak(readyMsg)
+                }
+            }
+
+            // Auto-start hands-free listening if user already granted mic permission!
+            val micGranted = ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (micGranted && saved.continuousListening) {
+                _uiState.update { it.copy(isContinuousSessionActive = true) }
+                if (saved.isMuted || !_uiState.value.isTtsReady) {
+                    maybeAutoRestartListening(delayMs = 900L)
+                }
+            }
+
+            // Relax wave after a few seconds if silent
+            delay(3200L)
+            _uiState.update {
+                if (it.assistantState != AssistantState.SPEAKING) it.copy(isGreetingWave = false) else it
+            }
+        }
+    }
+
     private fun startClockLoop() {
         viewModelScope.launch {
             while (true) {
@@ -224,17 +346,6 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun runBootReveal() {
-        viewModelScope.launch {
-            delay(900L)
-            _uiState.update { current ->
-                if (current.assistantState == AssistantState.BOOT) {
-                    current.copy(assistantState = AssistantState.IDLE)
-                } else current
-            }
-        }
-    }
-
     private fun maybeAutoRestartListening(delayMs: Long) {
         val st = _uiState.value
         if (!st.isContinuousSessionActive || !st.continuousListeningEnabled) return
@@ -250,14 +361,14 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 !now.isSessionEnded &&
                 now.assistantState == AssistantState.IDLE
             ) {
-                voiceInput.startListening(suppressBeep = now.muteMicBeep)
+                voiceInput.startListening(suppressBeep = now.muteMicBeep, languageTag = "hi-IN")
             }
         }
     }
 
     private fun stopContinuousSession(notice: String? = null) {
         restartListenJob?.cancel()
-        consecutiveSilentRetries = 0
+        consecutiveRetries = 0
         voiceInput.cancel()
         _uiState.update {
             it.copy(
@@ -271,21 +382,55 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Phase 4 Memory CRUD ---
+    fun addMemory(content: String, category: MemoryCategory = MemoryCategory.NOTE) {
+        if (content.isBlank()) return
+        memoryStore.addMemory(content, category)
+        _uiState.update {
+            it.copy(
+                memories = memoryStore.getAllMemories(),
+                statusNotice = "याद रख लिया: ${content.trim()}"
+            )
+        }
+    }
+
+    fun deleteMemory(id: Long) {
+        memoryStore.deleteMemory(id)
+        _uiState.update {
+            it.copy(
+                memories = memoryStore.getAllMemories(),
+                statusNotice = "Memory deleted."
+            )
+        }
+    }
+
+    fun clearAllMemories() {
+        memoryStore.clearAllMemories()
+        _uiState.update {
+            it.copy(
+                memories = emptyList(),
+                statusNotice = "All local memories cleared."
+            )
+        }
+    }
+
     fun submitPreferredName(rawName: String) {
         val trimmed = rawName.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(nameValidationError = "Please enter a name so I know what to call you.") }
+            _uiState.update { it.copy(nameValidationError = "कृपया अपना नाम लिखें।") }
             return
         }
         if (trimmed.length > 32) {
-            _uiState.update { it.copy(nameValidationError = "Please keep your name under 32 characters.") }
+            _uiState.update { it.copy(nameValidationError = "नाम 32 अक्षरों से छोटा रखें।") }
             return
         }
         viewModelScope.launch {
             settingsRepository.savePreferredName(trimmed)
-            val welcome = "Good morning, $trimmed. All systems and diagnostics are online."
+            val welcome = "All systems activated, $trimmed! नमस्ते — अब मैं आपसे हिंदी में बात करूँगी।"
             _uiState.update {
                 it.copy(
+                    bootStage = 6,
+                    isGreetingWave = true,
                     nameValidationError = null,
                     isSessionEnded = false,
                     assistantState = AssistantState.IDLE,
@@ -294,8 +439,11 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     statusNotice = "Saved locally: $trimmed"
                 )
             }
-            if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
-                voiceOutput.speak(welcome)
+            if (!_uiState.value.isMuted) {
+                SystemSoundEffects.playAllActivatedChord()
+                if (_uiState.value.isTtsReady) {
+                    voiceOutput.speak(welcome)
+                }
             }
         }
     }
@@ -323,9 +471,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         if (nextMuted) voiceOutput.stop()
         viewModelScope.launch {
             settingsRepository.setMuted(nextMuted)
-            _uiState.update {
-                it.copy(statusNotice = if (nextMuted) "Voice muted." else "Voice unmuted.")
-            }
+            _uiState.update { it.copy(statusNotice = if (nextMuted) "Voice muted." else "Voice unmuted.") }
         }
     }
 
@@ -337,10 +483,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 stopContinuousSession("Auto-listen turned off.")
             } else {
                 _uiState.update {
-                    it.copy(
-                        statusNotice = if (next) "Auto-listen ON (continuous mode)."
-                        else "Auto-listen OFF (tap mic per turn)."
-                    )
+                    it.copy(statusNotice = if (next) "Auto-listen ON (continuous)." else "Auto-listen OFF.")
                 }
             }
         }
@@ -354,26 +497,20 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setMuteMicBeep(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setMuteMicBeep(enabled)
-        }
+        viewModelScope.launch { settingsRepository.setMuteMicBeep(enabled) }
     }
 
     fun saveAiConfig(config: AiConfig) {
         viewModelScope.launch {
             settingsRepository.saveAiConfig(config)
-            _uiState.update {
-                it.copy(
-                    statusNotice = "AI Brain saved: ${config.mode.label} • ${config.preset.label}"
-                )
-            }
+            _uiState.update { it.copy(statusNotice = "AI Brain saved: ${config.mode.label} • ${config.preset.label}") }
         }
     }
 
     fun clearAiApiKey() {
         viewModelScope.launch {
             settingsRepository.clearAiApiKey()
-            _uiState.update { it.copy(statusNotice = "Cloud API key removed from Keystore.") }
+            _uiState.update { it.copy(statusNotice = "Cloud API key removed.") }
         }
     }
 
@@ -403,11 +540,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     fun saveCloudTtsConfig(config: CloudTtsConfig) {
         viewModelScope.launch {
             settingsRepository.saveCloudTtsConfig(config)
-            _uiState.update {
-                it.copy(
-                    statusNotice = "Voice engine set to ${config.provider.label}."
-                )
-            }
+            _uiState.update { it.copy(statusNotice = "Voice engine set to ${config.provider.label}.") }
         }
     }
 
@@ -423,16 +556,13 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testVoice() {
-        val name = _uiState.value.preferredName.ifBlank { "friend" }
-        val moodLine = _uiState.value.voiceMood.sampleLine
-            .replace("Hey!", "Hey $name!")
-            .replace("Hey there!", "Hey $name!")
-        voiceOutput.speak(moodLine)
+        val name = _uiState.value.preferredName.ifBlank { "Sir" }
+        voiceOutput.speak("नमस्ते $name! मैं MEEMO हूँ। अब बताइए, मेरी आवाज़ आपको कैसी लग रही है?")
     }
 
     fun openQuickKeyDialog(
         title: String = "Unlock Human Female Voice & AI Brain",
-        reason: String = "Android's built-in TTS sounds robotic. Paste a free Gemini key (1 key for BOTH smart AI + natural sweet female voice) or ElevenLabs key below.",
+        reason: String = "Paste a free Gemini key (1 key for BOTH smart Hindi AI + natural sweet female voice) or ElevenLabs key below.",
         defaultProvider: QuickKeyProvider = QuickKeyProvider.GEMINI_FREE,
         pendingPromptToRetry: String? = null,
         testVoiceAfterSave: Boolean = true
@@ -467,14 +597,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (provider) {
                 QuickKeyProvider.GEMINI_FREE -> {
-                    val newAiConfig = AiConfig(
-                        mode = AiMode.HYBRID,
-                        preset = AiProviderPreset.GEMINI,
-                        baseUrl = AiProviderPreset.GEMINI.defaultBaseUrl,
-                        model = AiProviderPreset.GEMINI.defaultModel,
-                        apiKey = apiKey
+                    settingsRepository.saveAiConfig(
+                        AiConfig(
+                            mode = AiMode.HYBRID,
+                            preset = AiProviderPreset.GEMINI,
+                            baseUrl = AiProviderPreset.GEMINI.defaultBaseUrl,
+                            model = AiProviderPreset.GEMINI.defaultModel,
+                            apiKey = apiKey
+                        )
                     )
-                    settingsRepository.saveAiConfig(newAiConfig)
                     if (useForVoiceToo) {
                         val newTts = CloudTtsConfig(
                             provider = CloudTtsProvider.GEMINI_TTS,
@@ -495,11 +626,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             apiKeyDialog = null,
-                            statusNotice = if (useForVoiceToo) {
-                                "Gemini AI Brain + Human Voice ($geminiVoiceId) activated!"
-                            } else {
-                                "Gemini AI Brain activated!"
-                            }
+                            statusNotice = if (useForVoiceToo) "Gemini AI + Human Female Voice ($geminiVoiceId) active!" else "Gemini AI active!"
                         )
                     }
                 }
@@ -519,50 +646,28 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         mood = _uiState.value.voiceMood,
                         cloudTtsConfig = newTts
                     )
-                    _uiState.update {
-                        it.copy(
-                            apiKeyDialog = null,
-                            statusNotice = "ElevenLabs human female voice (Sarah) activated!"
-                        )
-                    }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "ElevenLabs voice active!") }
                 }
                 QuickKeyProvider.GROQ_FREE -> {
                     settingsRepository.saveAiConfig(
-                        AiConfig(
-                            mode = AiMode.HYBRID,
-                            preset = AiProviderPreset.GROQ,
-                            baseUrl = AiProviderPreset.GROQ.defaultBaseUrl,
-                            model = AiProviderPreset.GROQ.defaultModel,
-                            apiKey = apiKey
-                        )
+                        AiConfig(AiMode.HYBRID, AiProviderPreset.GROQ, AiProviderPreset.GROQ.defaultBaseUrl, AiProviderPreset.GROQ.defaultModel, apiKey)
                     )
-                    _uiState.update {
-                        it.copy(apiKeyDialog = null, statusNotice = "Groq free AI Brain activated!")
-                    }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "Groq AI active!") }
                 }
                 QuickKeyProvider.OPENROUTER -> {
                     settingsRepository.saveAiConfig(
-                        AiConfig(
-                            mode = AiMode.HYBRID,
-                            preset = AiProviderPreset.OPENROUTER,
-                            baseUrl = AiProviderPreset.OPENROUTER.defaultBaseUrl,
-                            model = AiProviderPreset.OPENROUTER.defaultModel,
-                            apiKey = apiKey
-                        )
+                        AiConfig(AiMode.HYBRID, AiProviderPreset.OPENROUTER, AiProviderPreset.OPENROUTER.defaultBaseUrl, AiProviderPreset.OPENROUTER.defaultModel, apiKey)
                     )
-                    _uiState.update {
-                        it.copy(apiKeyDialog = null, statusNotice = "OpenRouter AI Brain activated!")
-                    }
+                    _uiState.update { it.copy(apiKeyDialog = null, statusNotice = "OpenRouter AI active!") }
                 }
             }
-
             if (!pendingRetry.isNullOrBlank()) {
                 delay(180L)
                 handleUserPrompt(pendingRetry)
             } else if (testAfter && (provider == QuickKeyProvider.ELEVENLABS || (provider == QuickKeyProvider.GEMINI_FREE && useForVoiceToo))) {
                 delay(180L)
-                val name = _uiState.value.preferredName.ifBlank { "friend" }
-                voiceOutput.speak("Hey $name! Now I'm using my new warm, natural voice. How do I sound?")
+                val name = _uiState.value.preferredName.ifBlank { "Sir" }
+                voiceOutput.speak("नमस्ते $name! अब मेरी नई प्यारी आवाज़ कैसी लग रही है?")
             }
         }
     }
@@ -572,7 +677,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onMicPermissionDenied() {
-        stopContinuousSession("Microphone denied. You can still type and chat anytime.")
+        stopContinuousSession("माइक permission नहीं मिली — आप Chat से टाइप कर सकते हैं।")
         _uiState.update { it.copy(showMicPermissionRationale = false) }
     }
 
@@ -583,23 +688,24 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         restartListenJob?.cancel()
-        consecutiveSilentRetries = 0
+        consecutiveRetries = 0
         voiceOutput.stop()
         _uiState.update {
             it.copy(
                 isSessionEnded = false,
+                isGreetingWave = false,
                 isContinuousSessionActive = it.continuousListeningEnabled,
                 liveTranscript = "",
                 statusNotice = null
             )
         }
-        voiceInput.startListening(suppressBeep = current.muteMicBeep)
+        voiceInput.startListening(suppressBeep = current.muteMicBeep, languageTag = "hi-IN")
     }
 
     fun stopSpeaking() {
         voiceOutput.stop()
         if (_uiState.value.isContinuousSessionActive) {
-            maybeAutoRestartListening(delayMs = 350L)
+            maybeAutoRestartListening(delayMs = 380L)
         }
     }
 
@@ -614,6 +720,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleUserPrompt(prompt: String) {
         val nowLabel = LocalDateTime.now().format(msgTimeFormatter)
+        val savedUserMsg = memoryStore.saveChatMessage(ChatSender.USER, prompt, nowLabel)
         val priorHistory = _uiState.value.chatMessages.takeLast(8).mapNotNull { m ->
             when (m.sender) {
                 ChatSender.USER -> AiMessage("user", m.text)
@@ -621,17 +728,38 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 ChatSender.SYSTEM -> null
             }
         }
-        val userMsg = ChatMessage(
-            id = messageIdSeq.getAndIncrement(),
-            sender = ChatSender.USER,
-            text = prompt,
-            timestampLabel = nowLabel
-        )
+
+        // Phase 4: Explicit user-requested memory capture ("yaad rakhna..." / "remember...")
+        val extractedMemory = MemoryHelper.extractMemoryToSave(prompt)
+        if (extractedMemory != null) {
+            memoryStore.addMemory(extractedMemory, MemoryCategory.FACT)
+            val updatedMemories = memoryStore.getAllMemories()
+            val confirmReply = "जी, मैंने याद रख लिया: \"$extractedMemory\"।"
+            val replyMsg = memoryStore.saveChatMessage(ChatSender.MEEMO, confirmReply, LocalDateTime.now().format(msgTimeFormatter))
+            _uiState.update {
+                it.copy(
+                    memories = updatedMemories,
+                    chatMessages = it.chatMessages + savedUserMsg + replyMsg,
+                    lastAssistantReply = confirmReply,
+                    lastReplySourceBadge = "MEMORY • SAVED",
+                    isSendingMessage = false,
+                    assistantState = if (!it.isMuted && it.isTtsReady) AssistantState.SPEAKING else AssistantState.IDLE
+                )
+            }
+            if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
+                voiceOutput.speak(confirmReply)
+            } else {
+                maybeAutoRestartListening(delayMs = 480L)
+            }
+            return
+        }
+
         _uiState.update {
             it.copy(
-                chatMessages = it.chatMessages + userMsg,
+                chatMessages = it.chatMessages + savedUserMsg,
                 isSendingMessage = true,
                 isSessionEnded = false,
+                isGreetingWave = false,
                 assistantState = AssistantState.THINKING,
                 liveTranscript = prompt
             )
@@ -640,13 +768,15 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val snap = telemetryMonitor.sample()
             val isOnline = snap.networkLabel != "OFFLINE"
+            val memoriesBlock = MemoryHelper.formatForSystemPrompt(_uiState.value.memories)
             val result = aiRouter.route(
                 userPrompt = prompt,
                 history = priorHistory,
                 preferredName = _uiState.value.preferredName,
                 telemetry = snap,
                 config = _uiState.value.aiConfig,
-                isNetworkAvailable = isOnline
+                isNetworkAvailable = isOnline,
+                memoriesBlock = memoriesBlock
             )
 
             val replyText: String
@@ -669,11 +799,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         val isAuthErr = result.reason.contains("401") || result.reason.contains("403")
                         openQuickKeyDialog(
                             title = if (isAuthErr) "API Key Invalid / Expired" else "Paste API Key to Unlock AI & Voice",
-                            reason = if (isAuthErr) {
-                                "${result.reason} Paste a fresh key below."
-                            } else {
-                                "Paste a free Gemini key once to answer any question AND unlock a truly natural human female voice!"
-                            },
+                            reason = if (isAuthErr) "${result.reason} Paste a fresh key below." else "Paste a free Gemini key once for smart Hindi AI + natural female voice!",
                             pendingPromptToRetry = prompt,
                             testVoiceAfterSave = false
                         )
@@ -681,11 +807,10 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val replyMsg = ChatMessage(
-                id = messageIdSeq.getAndIncrement(),
-                sender = ChatSender.MEEMO,
-                text = replyText,
-                timestampLabel = LocalDateTime.now().format(msgTimeFormatter)
+            val replyMsg = memoryStore.saveChatMessage(
+                ChatSender.MEEMO,
+                replyText,
+                LocalDateTime.now().format(msgTimeFormatter)
             )
             _uiState.update {
                 it.copy(
@@ -705,12 +830,13 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
                 voiceOutput.speak(replyText)
             } else {
-                maybeAutoRestartListening(delayMs = 550L)
+                maybeAutoRestartListening(delayMs = 520L)
             }
         }
     }
 
     fun clearChat() {
+        memoryStore.clearChatHistory()
         _uiState.update {
             it.copy(
                 chatMessages = emptyList(),
@@ -738,11 +864,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onMinimizeTapped() {
-        _uiState.update {
-            it.copy(
-                statusNotice = "Floating orb overlay lands in Phase 5 (requires overlay permission)."
-            )
-        }
+        _uiState.update { it.copy(statusNotice = "Floating overlay lands in Phase 5 (requires overlay permission).") }
     }
 
     fun onEndSessionTapped() {
@@ -770,8 +892,8 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 assistantState = state,
                 isSessionEnded = false,
-                audioLevel = if (state == AssistantState.LISTENING) 0.55f else 0f,
-                statusNotice = "Previewing orb state: ${state.badgeLabel}"
+                audioLevel = if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) 0.65f else 0f,
+                statusNotice = "Previewing state: ${state.badgeLabel}"
             )
         }
     }
@@ -784,6 +906,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
         restartListenJob?.cancel()
         voiceInput.release()
         voiceOutput.release()
+        memoryStore.close()
         super.onCleared()
     }
 }

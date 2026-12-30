@@ -14,7 +14,8 @@ class LocalAiProvider : AiProvider {
         history: List<AiMessage>,
         preferredName: String,
         telemetry: DeviceTelemetry,
-        config: AiConfig
+        config: AiConfig,
+        memoriesBlock: String
     ): AiResult {
         val text = LocalAssistantEngine.respond(
             userText = userPrompt,
@@ -38,7 +39,8 @@ class OptionalOnDeviceLlmProvider : AiProvider {
         history: List<AiMessage>,
         preferredName: String,
         telemetry: DeviceTelemetry,
-        config: AiConfig
+        config: AiConfig,
+        memoriesBlock: String
     ): AiResult {
         return AiResult.Fallback(
             text = "On-device local LLM isn't installed yet (optional future download).",
