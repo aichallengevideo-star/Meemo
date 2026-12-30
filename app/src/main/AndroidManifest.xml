@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Phase 2: Microphone permission requested ONLY in context when user taps Listen. -->
+    <!-- Microphone requested in context when user taps Mic or grants during first-run wizard. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Phase 2/3: Network status + HTTPS Cloud AI provider calls. -->
+    <!-- Notifications permission (Android 13+) requested in first-run wizard for active session status. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Network status + HTTPS Cloud AI / Voice calls. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
 

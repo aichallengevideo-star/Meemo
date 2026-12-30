@@ -56,6 +56,7 @@ class VoiceOutputManager(
     private var pitch: Float = VoiceMood.SOFT_WARM.pitch
     private var currentMood: VoiceMood = VoiceMood.SOFT_WARM
     private var cloudConfig: CloudTtsConfig = CloudTtsConfig()
+    private var fallbackToOfflineOnQuota: Boolean = true
 
     private var activeFinalUtteranceId: String? = null
     private var isPulseRunning = false
@@ -169,19 +170,21 @@ class VoiceOutputManager(
         rate: Float,
         pitchValue: Float,
         mood: VoiceMood,
-        cloudTtsConfig: CloudTtsConfig
+        cloudTtsConfig: CloudTtsConfig,
+        allowOfflineFallbackOnQuota: Boolean = true
     ) {
         selectedVoiceName = voiceName
         speechRate = rate.coerceIn(0.7f, 1.45f)
         pitch = pitchValue.coerceIn(0.75f, 1.45f)
         currentMood = mood
         cloudConfig = cloudTtsConfig
+        fallbackToOfflineOnQuota = allowOfflineFallbackOnQuota
         if (isReady) {
             applyConfigInternal()
         }
         onBadgeChanged(
             if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
-                "VOICE • PHONE (${mood.label})"
+                "VOICE • OFFLINE PACK"
             } else {
                 "VOICE • ${cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }}"
             }
@@ -193,16 +196,20 @@ class VoiceOutputManager(
         if (clean.isEmpty()) return
         stop()
 
-        // Robotic Android TTS is ONLY used if the user EXPLICITLY chooses PHONE HD!
         if (cloudConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD) {
             speakWithAndroidHd(clean)
             return
         }
 
         if (!cloudConfig.isCloudActive) {
-            onSpeakingChanged(false)
-            onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} (KEY)")
-            onError("Paste Gemini API key to activate ${cloudConfig.voiceId.ifBlank { "Leda" }} human voice (robotic voice is disabled).")
+            if (fallbackToOfflineOnQuota && isReady) {
+                onBadgeChanged("VOICE • OFFLINE PACK")
+                speakWithAndroidHd(clean)
+            } else {
+                onSpeakingChanged(false)
+                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} (KEY)")
+                onError("Gemini key set karein ya Offline Voice Pack download karein.")
+            }
             return
         }
 
@@ -213,10 +220,17 @@ class VoiceOutputManager(
                 onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { cloudConfig.provider.label }}")
                 playAudioFile(audioFile)
             }.onFailure { err ->
-                // Per user requirement: NEVER silently fall back to robotic Android TTS!
-                onSpeakingChanged(false)
-                onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} ERR")
-                onError("${cloudConfig.voiceId.ifBlank { "Leda" }} voice error: ${err.message ?: "network/quota"}. Robotic voice is disabled.")
+                val msg = err.message.orEmpty()
+                val isQuotaOrNet = msg.contains("429") || msg.contains("quota", true) || msg.contains("UnknownHost", true)
+                if (fallbackToOfflineOnQuota && isReady && isQuotaOrNet) {
+                    onBadgeChanged("VOICE • OFFLINE (429)")
+                    onError("Leda quota limit (HTTP 429) — playing downloaded Offline Voice Pack.")
+                    speakWithAndroidHd(clean)
+                } else {
+                    onSpeakingChanged(false)
+                    onBadgeChanged("VOICE • ${cloudConfig.voiceId.ifBlank { "LEDA" }} ERR")
+                    onError("${cloudConfig.voiceId.ifBlank { "Leda" }} error: $msg")
+                }
             }
         }
     }

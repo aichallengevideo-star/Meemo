@@ -202,9 +202,11 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                     rate = saved.ttsRate,
                     pitchValue = saved.ttsPitch,
                     mood = saved.voiceMood,
-                    cloudTtsConfig = saved.cloudTtsConfig
+                    cloudTtsConfig = saved.cloudTtsConfig,
+                    allowOfflineFallbackOnQuota = saved.allowOfflineFallbackOn429
                 )
                 _uiState.update { current ->
+                    val autoShowWizard = saved.hasCompletedOnboarding && !saved.setupWizardDone
                     current.copy(
                         isLoadingPrefs = false,
                         preferredName = saved.preferredName,
@@ -218,7 +220,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         cloudTtsConfig = saved.cloudTtsConfig,
                         continuousListeningEnabled = saved.continuousListening,
                         muteMicBeep = saved.muteMicBeep,
-                        aiConfig = saved.aiConfig
+                        aiConfig = saved.aiConfig,
+                        allowOfflineFallbackOn429 = saved.allowOfflineFallbackOn429,
+                        showSetupWizard = if (autoShowWizard) true else current.showSetupWizard
                     )
                 }
             }
@@ -577,6 +581,50 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openInstallHdVoicePack() {
         voiceOutput.openInstallHdVoicePack()
+    }
+
+    fun openSetupWizard() {
+        _uiState.update { it.copy(showSetupWizard = true) }
+    }
+
+    fun completeSetupWizard() {
+        viewModelScope.launch {
+            settingsRepository.setSetupWizardDone(true)
+            _uiState.update { it.copy(showSetupWizard = false) }
+        }
+    }
+
+    fun setAllowOfflineFallbackOn429(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAllowOfflineFallbackOn429(enabled)
+        }
+    }
+
+    fun useOfflineVoicePackPrimary() {
+        viewModelScope.launch {
+            settingsRepository.saveCloudTtsConfig(
+                _uiState.value.cloudTtsConfig.copy(provider = CloudTtsProvider.SYSTEM_HD)
+            )
+            _uiState.update {
+                it.copy(statusNotice = "Offline Voice Pack set as primary (works offline, zero 429!).")
+            }
+        }
+    }
+
+    fun keepLedaVoicePrimary() {
+        viewModelScope.launch {
+            settingsRepository.saveCloudTtsConfig(
+                _uiState.value.cloudTtsConfig.copy(
+                    provider = CloudTtsProvider.GEMINI_TTS,
+                    baseUrl = CloudTtsProvider.GEMINI_TTS.defaultBaseUrl,
+                    model = CloudTtsProvider.GEMINI_TTS.defaultModel,
+                    voiceId = "Leda"
+                )
+            )
+            _uiState.update {
+                it.copy(statusNotice = "Leda voice set as primary.")
+            }
+        }
     }
 
     fun testVoice() {

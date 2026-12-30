@@ -29,8 +29,17 @@ object LocalAssistantEngine {
             containsAny(q, "hindi mein", "hindi me", "hindi bolo", "हिंदी") ->
                 "बिल्कुल$namePart! अब से मैं आपसे प्यार से हिंदी में ही बात करूँगी। बताइए, मैं आपकी क्या मदद करूँ?"
 
-            containsAny(q, "hi", "hello", "hey", "namaste", "good morning", "good evening", "good afternoon", "नमस्ते", "हैलो") ->
+            containsAny(q, "hi", "hello", "hey", "namaste", "good morning", "good evening", "good afternoon", "नमस्ते", "हैलो", "हेलो") ->
                 "नमस्ते$namePart! आपकी आवाज़ सुनकर बहुत अच्छा लगा। बताइए, आपका दिन कैसा जा रहा है?"
+
+            containsAny(q, "kya kar", "क्या कर रहे", "क्या कर रही", "what are you doing") ->
+                "मैं बस आपका ही इंतज़ार कर रही थी$namePart! बताइए, आज क्या बात या काम करें?"
+
+            containsAny(q, "kaise ho", "kaisi ho", "कैसे हो", "कैसी हो", "how are you") ->
+                "मैं बिल्कुल बढ़िया हूँ$namePart! आप बताइए, आप कैसे हैं और आज कैसा महसूस कर रहे हैं?"
+
+            containsAny(q, "kya kar sakti", "what can you do", "help", "मदद") ->
+                "मैं हिंदी में बात कर सकती हूँ, आपकी बातें याद रख सकती हूँ, RAM, ROM, CPU, बैटरी, समय और तारीख बता सकती हूँ!"
 
             containsAny(q, "who are you", "your name", "tum kaun", "kaun ho", "about you", "तुम कौन") ->
                 "मैं MEEMO हूँ$namePart, आपकी प्यारी AI दोस्त। मेरे सारे सिस्टम्स, लाइव मॉनिटरिंग और मेमोरी तैयार हैं!"

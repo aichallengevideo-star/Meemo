@@ -31,6 +31,8 @@ data class PersistedSettings(
     val cloudTtsConfig: CloudTtsConfig = CloudTtsConfig(),
     val continuousListening: Boolean = true,
     val muteMicBeep: Boolean = true,
+    val setupWizardDone: Boolean = false,
+    val allowOfflineFallbackOn429: Boolean = true,
     val aiConfig: AiConfig = AiConfig()
 )
 
@@ -56,6 +58,8 @@ class SettingsRepository(private val context: Context) {
         val USER_SELECTED_TTS_MANUALLY = booleanPreferencesKey("user_selected_tts_manually")
         val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
         val MUTE_MIC_BEEP = booleanPreferencesKey("mute_mic_beep")
+        val SETUP_WIZARD_DONE = booleanPreferencesKey("setup_wizard_done")
+        val ALLOW_OFFLINE_FALLBACK_429 = booleanPreferencesKey("allow_offline_fallback_429")
         val AI_MODE = stringPreferencesKey("ai_mode")
         val AI_PRESET = stringPreferencesKey("ai_preset")
         val AI_BASE_URL = stringPreferencesKey("ai_base_url")
@@ -129,6 +133,8 @@ class SettingsRepository(private val context: Context) {
             ),
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             muteMicBeep = prefs[Keys.MUTE_MIC_BEEP] ?: true,
+            setupWizardDone = prefs[Keys.SETUP_WIZARD_DONE] ?: false,
+            allowOfflineFallbackOn429 = prefs[Keys.ALLOW_OFFLINE_FALLBACK_429] ?: true,
             aiConfig = AiConfig(
                 mode = mode,
                 preset = preset,
@@ -208,6 +214,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMuteMicBeep(enabled: Boolean) {
         context.meemoDataStore.edit { prefs -> prefs[Keys.MUTE_MIC_BEEP] = enabled }
+    }
+
+    suspend fun setSetupWizardDone(done: Boolean) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.SETUP_WIZARD_DONE] = done }
+    }
+
+    suspend fun setAllowOfflineFallbackOn429(enabled: Boolean) {
+        context.meemoDataStore.edit { prefs -> prefs[Keys.ALLOW_OFFLINE_FALLBACK_429] = enabled }
     }
 
     suspend fun saveAiConfig(config: AiConfig) {

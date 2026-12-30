@@ -76,6 +76,7 @@ fun QuickSettingsSheet(
     onClearCloudTtsKey: () -> Unit,
     onInstallHdVoices: () -> Unit,
     onOpenQuickKeyPopup: () -> Unit,
+    onOpenSetupWizard: () -> Unit = {},
     onSelectVoice: (String) -> Unit,
     onRateChanged: (Float) -> Unit,
     onPitchChanged: (Float) -> Unit,
@@ -124,6 +125,15 @@ fun QuickSettingsSheet(
                 onClick = {
                     onDismiss()
                     onOpenQuickKeyPopup()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            HudActionButton(
+                label = "Permissions & Offline Voice Pack Wizard",
+                accentColor = MeemoColors.CyanCore,
+                onClick = {
+                    onDismiss()
+                    onOpenSetupWizard()
                 },
                 modifier = Modifier.fillMaxWidth()
             )

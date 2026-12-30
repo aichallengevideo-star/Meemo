@@ -60,7 +60,10 @@ data class HudUiState(
     // Phase 4: Persistent local memory & choreographed boot activation
     val memories: List<MemoryEntry> = emptyList(),
     val bootStage: Int = 0,
-    val isGreetingWave: Boolean = false
+    val isGreetingWave: Boolean = false,
+    // First-run Permissions + Offline Voice Pack wizard
+    val showSetupWizard: Boolean = false,
+    val allowOfflineFallbackOn429: Boolean = true
 ) {
     val greetingLine: String
         get() = if (preferredName.isNotBlank()) {

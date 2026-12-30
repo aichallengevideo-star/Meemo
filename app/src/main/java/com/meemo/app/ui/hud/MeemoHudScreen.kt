@@ -70,6 +70,7 @@ import com.meemo.app.data.MemoryCategory
 import com.meemo.app.ui.chat.ChatSheet
 import com.meemo.app.ui.memory.MemorySheet
 import com.meemo.app.ui.onboarding.OnboardingNamePanel
+import com.meemo.app.ui.onboarding.PermissionsAndVoicePackDialog
 import com.meemo.app.ui.settings.QuickSettingsSheet
 import com.meemo.app.ui.theme.MeemoColors
 import kotlin.math.PI
@@ -106,6 +107,11 @@ fun MeemoHudScreen(
     onSaveCloudTtsConfig: (CloudTtsConfig) -> Unit,
     onClearCloudTtsKey: () -> Unit,
     onInstallHdVoices: () -> Unit,
+    onOpenSetupWizard: () -> Unit,
+    onCompleteSetupWizard: () -> Unit,
+    onToggleOfflineFallback429: (Boolean) -> Unit,
+    onUseOfflineVoicePrimary: () -> Unit,
+    onKeepLedaVoicePrimary: () -> Unit,
     onOpenQuickKeyDialog: () -> Unit,
     onDismissApiKeyDialog: () -> Unit,
     onApplyQuickApiKey: (QuickKeyProvider, String, Boolean, String) -> Unit,
@@ -604,11 +610,26 @@ fun MeemoHudScreen(
             onClearCloudTtsKey = onClearCloudTtsKey,
             onInstallHdVoices = onInstallHdVoices,
             onOpenQuickKeyPopup = onOpenQuickKeyDialog,
+            onOpenSetupWizard = onOpenSetupWizard,
             onSelectVoice = onSelectVoice,
             onRateChanged = onRateChanged,
             onPitchChanged = onPitchChanged,
             onTestVoice = onTestVoice,
             onPreviewState = onPreviewState
+        )
+    }
+
+    if (uiState.showSetupWizard) {
+        PermissionsAndVoicePackDialog(
+            availableVoices = uiState.availableVoices,
+            allowOfflineFallbackOn429 = uiState.allowOfflineFallbackOn429,
+            isUsingOfflinePackOnly = uiState.cloudTtsConfig.provider == com.meemo.app.core.CloudTtsProvider.SYSTEM_HD,
+            onToggleOfflineFallback = onToggleOfflineFallback429,
+            onDownloadVoicePack = onInstallHdVoices,
+            onUseOfflinePackPrimary = onUseOfflineVoicePrimary,
+            onKeepLedaPrimary = onKeepLedaVoicePrimary,
+            onTestVoice = onTestVoice,
+            onDone = onCompleteSetupWizard
         )
     }
 

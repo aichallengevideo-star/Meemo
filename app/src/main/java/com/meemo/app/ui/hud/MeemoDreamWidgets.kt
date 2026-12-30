@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +28,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,8 +48,7 @@ val NeonGreen = Color(0xFF39FF88)
 val NeonBlue = Color(0xFF339DFF)
 
 /**
- * Top 5 horizontal neon telemetry cards matching user's dream UI mockup:
- * RAM | ROM | Battery | Temp | CPU (with live filled purple sparkline!)
+ * Top 5 horizontal neon telemetry cards (fixed height + tight lineHeight so ZERO clipping!).
  */
 @Composable
 fun TopTelemetryCardsRow(
@@ -66,12 +63,12 @@ fun TopTelemetryCardsRow(
     }
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         NeonStatCard(
             title = "RAM",
             value = "${TelemetryFormatter.bytesToGb(telemetry.ramUsedBytes)}G",
-            sub = "/ ${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)}G",
+            sub = "/${TelemetryFormatter.bytesToGb(telemetry.ramTotalBytes)}G",
             fraction = telemetry.ramFraction,
             accent = MeemoColors.CyanCore,
             modifier = Modifier.weight(1f)
@@ -85,7 +82,7 @@ fun TopTelemetryCardsRow(
             modifier = Modifier.weight(1f)
         )
         NeonStatCard(
-            title = if (telemetry.batteryCharging) "PWR⚡" else "BAT",
+            title = if (telemetry.batteryCharging) "PWR" else "BAT",
             value = "${telemetry.batteryPercent}%",
             sub = TelemetryFormatter.formatUptime(telemetry.uptimeMs),
             fraction = (telemetry.batteryPercent / 100f).coerceIn(0f, 1f),
@@ -100,14 +97,13 @@ fun TopTelemetryCardsRow(
             accent = MeemoColors.AmberAccent,
             modifier = Modifier.weight(1f)
         )
-        // CPU card with purple filled sparkline graph
-        val shape = RoundedCornerShape(10.dp)
+        val shape = RoundedCornerShape(9.dp)
         Column(
             modifier = Modifier
-                .weight(1.08f)
-                .height(64.dp)
+                .weight(1.06f)
+                .height(68.dp)
                 .clip(shape)
-                .background(MeemoColors.BgSurface.copy(alpha = 0.88f))
+                .background(MeemoColors.BgSurface.copy(alpha = 0.90f))
                 .border(1.dp, NeonViolet.copy(alpha = 0.65f), shape)
                 .padding(horizontal = 5.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.SpaceBetween
@@ -121,6 +117,7 @@ fun TopTelemetryCardsRow(
                     text = "CPU",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 7.5.sp,
+                    lineHeight = 9.sp,
                     color = NeonViolet,
                     fontWeight = FontWeight.Bold
                 )
@@ -128,6 +125,7 @@ fun TopTelemetryCardsRow(
                     text = "${telemetry.cpuPercent}%",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 9.5.sp,
+                    lineHeight = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = MeemoColors.IceWhite
                 )
@@ -135,7 +133,7 @@ fun TopTelemetryCardsRow(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(24.dp)
+                    .height(34.dp)
             ) {
                 val samples = if (telemetry.cpuHistory.size >= 2) telemetry.cpuHistory else listOf(0.1f, 0.18f, 0.14f)
                 val stepX = size.width / (samples.size - 1).coerceAtLeast(1)
@@ -159,7 +157,7 @@ fun TopTelemetryCardsRow(
                     fill,
                     brush = Brush.verticalGradient(listOf(NeonViolet.copy(alpha = 0.55f), Color.Transparent))
                 )
-                drawPath(line, color = NeonViolet, style = Stroke(width = 1.5f))
+                drawPath(line, color = NeonViolet, style = Stroke(width = 1.6f))
             }
         }
     }
@@ -174,12 +172,12 @@ private fun NeonStatCard(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(9.dp)
     Column(
         modifier = modifier
-            .height(64.dp)
+            .height(68.dp)
             .clip(shape)
-            .background(MeemoColors.BgSurface.copy(alpha = 0.88f))
+            .background(MeemoColors.BgSurface.copy(alpha = 0.90f))
             .border(1.dp, accent.copy(alpha = 0.62f), shape)
             .padding(horizontal = 5.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -188,6 +186,7 @@ private fun NeonStatCard(
             text = title,
             fontFamily = FontFamily.Monospace,
             fontSize = 7.5.sp,
+            lineHeight = 9.sp,
             fontWeight = FontWeight.Bold,
             color = accent,
             maxLines = 1
@@ -196,6 +195,7 @@ private fun NeonStatCard(
             text = value,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
+            lineHeight = 13.sp,
             fontWeight = FontWeight.Bold,
             color = MeemoColors.IceWhite,
             maxLines = 1,
@@ -204,7 +204,8 @@ private fun NeonStatCard(
         Text(
             text = sub,
             fontFamily = FontFamily.Monospace,
-            fontSize = 6.8.sp,
+            fontSize = 7.2.sp,
+            lineHeight = 9.sp,
             color = MeemoColors.TextSecondary,
             maxLines = 1
         )
@@ -226,9 +227,6 @@ private fun NeonStatCard(
     }
 }
 
-/**
- * Spinning cyan/violet holographic wireframe globe from user's dream UI mockup.
- */
 @Composable
 fun HoloGlobe(
     rotationDeg: Float,
@@ -247,7 +245,6 @@ fun HoloGlobe(
             center = c
         )
         drawCircle(color = MeemoColors.CyanCore.copy(alpha = 0.85f), radius = r, center = c, style = Stroke(width = 1.4.dp.toPx()))
-        // Latitude lines
         listOf(-0.55f, 0f, 0.55f).forEach { lat ->
             val y = c.y + lat * r
             val halfW = r * kotlin.math.sqrt((1f - lat * lat).coerceAtLeast(0.01f))
@@ -258,7 +255,6 @@ fun HoloGlobe(
                 style = Stroke(width = 0.9.dp.toPx())
             )
         }
-        // Rotating longitude meridians
         for (i in 0 until 3) {
             val angle = ((rotationDeg + i * 60f) % 180f) * (PI.toFloat() / 180f)
             val rx = (cos(angle) * r).let { kotlin.math.abs(it).coerceAtLeast(r * 0.08f) }
@@ -272,9 +268,6 @@ fun HoloGlobe(
     }
 }
 
-/**
- * Full-width glowing neon audio waveform bar matching the dream mockup.
- */
 @Composable
 fun NeonWaveformBar(
     audioLevel: Float,
@@ -289,7 +282,7 @@ fun NeonWaveformBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(48.dp)
             .clip(shape)
             .background(
                 Brush.horizontalGradient(
@@ -308,8 +301,8 @@ fun NeonWaveformBar(
     ) {
         Canvas(
             modifier = Modifier
-                .width(78.dp)
-                .height(28.dp)
+                .width(74.dp)
+                .height(26.dp)
         ) {
             val bars = 18
             val gap = 2.dp.toPx()
@@ -332,7 +325,8 @@ fun NeonWaveformBar(
                 text = title,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
                 color = MeemoColors.IceWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -340,7 +334,8 @@ fun NeonWaveformBar(
             Text(
                 text = subtitle,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
                 color = accent.copy(alpha = 0.9f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -356,8 +351,7 @@ fun NeonWaveformBar(
 }
 
 /**
- * Sleek bottom 6-icon navigation dock matching the dream mockup:
- * Home | Voice | Memory | Pause | Settings | Exit
+ * Bottom 6-icon dock with taller 58dp height so labels NEVER clip!
  */
 @Composable
 fun BottomNavDock(
@@ -375,7 +369,7 @@ fun BottomNavDock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(58.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MeemoColors.BgSurface.copy(alpha = 0.96f))
             .border(
@@ -383,7 +377,7 @@ fun BottomNavDock(
                 Brush.horizontalGradient(listOf(MeemoColors.CyanCore.copy(alpha = 0.55f), NeonViolet.copy(alpha = 0.55f))),
                 RoundedCornerShape(14.dp)
             )
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -402,16 +396,18 @@ private fun NavItem(label: String, glyph: String, color: Color, onClick: () -> U
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Text(text = glyph, fontSize = 14.sp, color = color, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(1.dp))
+        Text(text = glyph, fontSize = 15.sp, lineHeight = 16.sp, color = color, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             fontFamily = FontFamily.SansSerif,
-            fontSize = 9.sp,
-            color = MeemoColors.IceWhite.copy(alpha = 0.9f),
+            fontSize = 9.5.sp,
+            lineHeight = 11.sp,
+            color = MeemoColors.IceWhite.copy(alpha = 0.92f),
             maxLines = 1
         )
     }

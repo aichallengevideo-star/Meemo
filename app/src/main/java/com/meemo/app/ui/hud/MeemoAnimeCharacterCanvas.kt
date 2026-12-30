@@ -15,14 +15,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -36,20 +34,20 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import com.meemo.app.R
 import com.meemo.app.core.AssistantState
 import com.meemo.app.ui.theme.MeemoColors
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * High-detail Cyber-Neko Anime Companion (MEEMO) matching the user's dream UI mockup:
- * - Renders `meemo_char_idle.jpg` seamlessly inside giant rotating cyan + violet neon rings
- * - Adds smooth Live2D-style breathing bob, head/body tilt, hand energy aura & speaking bounce
- * - Live audio-reactive lip-sync mouth animation synced to real speaking pulse
- * - Glowing ear-cup ring pulse when listening & sparkling excitement when greeting/activated
+ * Clean, seamless Cyber-Neko Anime Companion (fixed portrait edges — ZERO sharp rotated box corners
+ * and ZERO misaligned floating face circle!).
+ * - Dual-pose Crossfade (`idle` raised hand ↔ `listening` earcup hand)
+ * - Smooth breathing motion & energy halo rings behind her
+ * - Real-time lip-sync talking mouth overlay when speaking
  */
 @Composable
 fun MeemoAnimeCharacterCanvas(
@@ -70,25 +68,6 @@ fun MeemoAnimeCharacterCanvas(
         label = "charAudio"
     )
 
-    var blinkPhase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(shouldAnimate) {
-        if (!shouldAnimate) {
-            blinkPhase = 0f
-            return@LaunchedEffect
-        }
-        while (true) {
-            delay((2800L..4400L).random())
-            blinkPhase = 1f
-            delay(120L)
-            blinkPhase = 0f
-        }
-    }
-    val smoothBlink by animateFloatAsState(
-        targetValue = blinkPhase,
-        animationSpec = tween(durationMillis = 65),
-        label = "charBlink"
-    )
-
     val transition = rememberInfiniteTransition(label = "dreamCharLoop")
     val breathPhase by if (shouldAnimate) {
         transition.animateFloat(
@@ -99,7 +78,6 @@ fun MeemoAnimeCharacterCanvas(
                     durationMillis = when (state) {
                         AssistantState.SPEAKING -> 1700
                         AssistantState.LISTENING -> 2400
-                        AssistantState.BOOT -> 1300
                         else -> 3200
                     },
                     easing = LinearEasing
@@ -117,7 +95,7 @@ fun MeemoAnimeCharacterCanvas(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                animation = tween(durationMillis = 20_000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "ringRot"
@@ -141,102 +119,25 @@ fun MeemoAnimeCharacterCanvas(
     }
 
     val breath = sin(breathPhase)
-    val bobPx = breath * 6f + (if (state == AssistantState.SPEAKING) -smoothAudio * 8f else 0f)
-    val tiltDeg = when {
-        state == AssistantState.LISTENING -> 2.8f + breath * 1.1f
-        state == AssistantState.THINKING -> -2.6f + breath * 0.9f
-        isGreetingWave -> 2.2f * gestureWave
-        state == AssistantState.SPEAKING -> gestureWave * (1.2f + smoothAudio * 1.8f)
-        else -> breath * 1.1f
+    val bobPx = breath * 5f + (if (state == AssistantState.SPEAKING) -smoothAudio * 6f else 0f)
+    val breathScale = 1f + breath * 0.014f + (if (state == AssistantState.SPEAKING) smoothAudio * 0.022f else 0f)
+
+    val cyan = if (state == AssistantState.OFFLINE) MeemoColors.MutedSlate else MeemoColors.CyanCore
+    val ringAccent = when (state) {
+        AssistantState.LISTENING -> MeemoColors.SuccessTeal
+        AssistantState.SPEAKING -> NeonPink
+        else -> NeonViolet
     }
-    val breathScale = 1f + breath * 0.015f + (if (state == AssistantState.SPEAKING) smoothAudio * 0.025f else 0f)
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val c = Offset(size.width * 0.5f, size.height * 0.48f)
-            val r = min(size.width, size.height) * 0.47f
-            val cyan = if (state == AssistantState.OFFLINE) MeemoColors.MutedSlate else MeemoColors.CyanCore
-            val violet = if (state == AssistantState.OFFLINE) MeemoColors.MutedSlate else NeonViolet
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        cyan.copy(alpha = 0.28f + smoothAudio * 0.16f),
-                        violet.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    center = c,
-                    radius = r * 1.25f
-                ),
-                radius = r * 1.25f,
-                center = c
-            )
-
-            rotate(degrees = ringRot, pivot = c) {
-                drawArc(
-                    color = cyan.copy(alpha = 0.85f),
-                    startAngle = 110f,
-                    sweepAngle = 135f,
-                    useCenter = false,
-                    topLeft = Offset(c.x - r, c.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = Stroke(width = 3.2f, cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = violet.copy(alpha = 0.85f),
-                    startAngle = -70f,
-                    sweepAngle = 130f,
-                    useCenter = false,
-                    topLeft = Offset(c.x - r, c.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = Stroke(width = 3.0f, cap = StrokeCap.Round)
-                )
-                drawCircle(
-                    color = cyan.copy(alpha = 0.42f),
-                    radius = r * 0.88f,
-                    center = c,
-                    style = Stroke(
-                        width = 1.6f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 10f), 0f)
-                    )
-                )
-            }
-
-            rotate(degrees = -ringRot * 1.4f, pivot = c) {
-                drawCircle(
-                    color = violet.copy(alpha = 0.48f),
-                    radius = r * 0.78f,
-                    center = c,
-                    style = Stroke(
-                        width = 2.0f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 12f), 0f)
-                    )
-                )
-            }
-
-            val baseY = size.height * 0.91f
-            val rx = min(size.width * 0.44f, r * 1.05f)
-            drawOval(
-                color = cyan.copy(alpha = 0.68f),
-                topLeft = Offset(c.x - rx, baseY - 14f),
-                size = Size(rx * 2f, 28f),
-                style = Stroke(width = 2.2f)
-            )
-            drawOval(
-                color = violet.copy(alpha = 0.55f),
-                topLeft = Offset(c.x - rx * 0.76f, baseY - 9f),
-                size = Size(rx * 1.52f, 18f),
-                style = Stroke(width = 1.4f)
-            )
-        }
-
+        // Soft rounded portrait framed INSIDE giant rotating cyan+violet concentric rings (NO tilted rectangular edges!)
         Box(
             modifier = Modifier
                 .fillMaxHeight(0.95f)
                 .aspectRatio(0.75f)
+                .clip(RoundedCornerShape(48))
                 .graphicsLayer {
                     translationY = bobPx
-                    rotationZ = tiltDeg
                     scaleX = breathScale
                     scaleY = breathScale
                     alpha = if (state == AssistantState.PAUSED) 0.72f else 1f
@@ -260,32 +161,25 @@ fun MeemoAnimeCharacterCanvas(
                 )
             }
 
+            // Soft vignette + audio-synced talking mouth overlay + sparkles
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
 
-                // Seamless edge fade into dark space HUD rings
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color.Transparent, Color.Transparent, Color(0xCC030614), Color(0xFF010409)),
+                        colors = listOf(Color.Transparent, Color.Transparent, Color(0x88030614), Color(0xFF020714)),
                         center = Offset(w * 0.50f, h * 0.44f),
-                        radius = w * 0.72f
-                    )
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0x99010409), Color.Transparent, Color.Transparent, Color(0xEE010409)),
-                        startY = 0f,
-                        endY = h
+                        radius = w * 0.68f
                     )
                 )
 
-                // Live audio-reactive talking mouth animation overlay!
+                // Live audio-reactive talking mouth animation overlay
                 if (state == AssistantState.SPEAKING && smoothAudio > 0.14f) {
-                    val mx = w * 0.528f
+                    val mx = w * 0.525f
                     val my = h * 0.422f
-                    val openW = w * (0.044f + smoothAudio * 0.022f)
-                    val openH = h * (0.013f + smoothAudio * 0.026f)
+                    val openW = w * (0.040f + smoothAudio * 0.022f)
+                    val openH = h * (0.012f + smoothAudio * 0.025f)
                     drawOval(
                         color = Color(0xFFD64B6A).copy(alpha = 0.88f),
                         topLeft = Offset(mx - openW / 2f, my - openH / 2f),
@@ -298,46 +192,50 @@ fun MeemoAnimeCharacterCanvas(
                     )
                 }
 
-                // Subtle soft eye blink shimmer
-                if (smoothBlink > 0.18f) {
-                    val lidColor = Color(0xFF2B2444).copy(alpha = smoothBlink * 0.82f)
-                    drawOval(
-                        color = lidColor,
-                        topLeft = Offset(w * 0.39f, h * 0.315f),
-                        size = Size(w * 0.10f, h * 0.048f * smoothBlink)
-                    )
-                    drawOval(
-                        color = lidColor,
-                        topLeft = Offset(w * 0.56f, h * 0.295f),
-                        size = Size(w * 0.095f, h * 0.045f * smoothBlink)
-                    )
-                }
-
-                // Hand gesture glow aura + sparkles
-                val handPos = Offset(w * 0.33f, h * 0.60f)
+                // Subtle sparkles around shoulders when speaking/greeting
                 if (state == AssistantState.SPEAKING || state == AssistantState.BOOT || isGreetingWave) {
-                    val hr = w * (0.09f + 0.06f * (gestureWave * 0.5f + 0.5f))
-                    drawCircle(
-                        color = MeemoColors.CyanCore.copy(alpha = 0.32f),
-                        radius = hr,
-                        center = handPos,
-                        style = Stroke(width = 2.2f)
-                    )
-                    drawSparkleAt(Offset(w * 0.24f, h * 0.48f), 11f, MeemoColors.CyanCore.copy(alpha = 0.85f))
-                    drawSparkleAt(Offset(w * 0.78f, h * 0.24f), 12f, NeonPink.copy(alpha = 0.85f))
-                    drawSparkleAt(Offset(w * 0.72f, h * 0.16f), 8f, MeemoColors.IceWhite.copy(alpha = 0.75f))
+                    val alpha = 0.55f + 0.35f * (gestureWave * 0.5f + 0.5f)
+                    drawSparkleAt(Offset(w * 0.20f, h * 0.38f), 10f, cyan.copy(alpha = alpha))
+                    drawSparkleAt(Offset(w * 0.80f, h * 0.22f), 11f, NeonPink.copy(alpha = alpha))
                 }
+            }
+        }
 
-                if (state == AssistantState.LISTENING) {
-                    val earPos = Offset(w * 0.69f, h * 0.34f)
-                    val er = w * (0.07f + smoothAudio * 0.09f)
-                    drawCircle(
-                        color = MeemoColors.SuccessTeal.copy(alpha = 0.55f),
-                        radius = er,
-                        center = earPos,
-                        style = Stroke(width = 2.6f)
+        // Crisp concentric rotating neon ring halo drawn cleanly around the rounded portrait!
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.5f, size.height * 0.49f)
+            val r = min(size.width, size.height) * 0.485f
+
+            rotate(degrees = ringRot, pivot = c) {
+                drawArc(
+                    color = cyan.copy(alpha = 0.88f),
+                    startAngle = 105f,
+                    sweepAngle = 145f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r, c.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = ringAccent.copy(alpha = 0.88f),
+                    startAngle = -75f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r, c.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+                )
+            }
+            rotate(degrees = -ringRot * 1.3f, pivot = c) {
+                drawCircle(
+                    color = ringAccent.copy(alpha = 0.42f + smoothAudio * 0.25f),
+                    radius = r * 1.05f,
+                    center = c,
+                    style = Stroke(
+                        width = 1.6f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
                     )
-                }
+                )
             }
         }
     }
