@@ -63,7 +63,7 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
     private var consecutiveRetries = 0
     private val maxSilentRetries = 18
 
-    private val voiceOutput = VoiceOutputManager(
+    private val voiceOutput: VoiceOutputManager = VoiceOutputManager(
         context = appContext,
         onReadyChanged = { ready, voices ->
             _uiState.update { state ->
@@ -79,7 +79,9 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             if (ready && pendingActivationGreeting) {
                 pendingActivationGreeting = false
                 val name = _uiState.value.preferredName.ifBlank { "Sir" }
-                voiceOutput.speak("System activating, Sir. All systems activated, $name. अब मैं हिंदी में बात करने के लिए तैयार हूँ।")
+                viewModelScope.launch {
+                    voiceOutput.speak("System activating, Sir. All systems activated, $name. अब मैं हिंदी में बात करने के लिए तैयार हूँ।")
+                }
             }
         },
         onSpeakingChanged = { speaking ->
