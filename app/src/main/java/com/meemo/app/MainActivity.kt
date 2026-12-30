@@ -2,6 +2,7 @@ package com.meemo.app
 
 import android.graphics.Color
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -10,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meemo.app.overlay.MeemoFloatingOrbService
+import com.meemo.app.service.MeemoForegroundService
 import com.meemo.app.ui.MeemoViewModel
 import com.meemo.app.ui.hud.MeemoHudScreen
 import com.meemo.app.ui.theme.MeemoTheme
@@ -69,7 +71,11 @@ class MainActivity : ComponentActivity() {
                             viewModel.onMinimizeTapped()
                         }
                     },
-                    onEndSessionTapped = viewModel::onEndSessionTapped,
+                    onEndSessionTapped = {
+                        MeemoFloatingOrbService.stop(this)
+                        MeemoForegroundService.stop(this)
+                        viewModel.onEndSessionTapped()
+                    },
                     onAppBackgrounded = viewModel::onAppBackgrounded,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
                     onSelectVoice = viewModel::selectTtsVoice,
@@ -86,5 +92,19 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         MeemoFloatingOrbService.stop(this)
+    }
+
+    /**
+     * Automatically spawns the floating MEEMO anime girl avatar when the user leaves the app
+     * (as long as overlay permission is granted and the user didn't explicitly tap End!).
+     */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations &&
+            !viewModel.uiState.value.isSessionEnded &&
+            Settings.canDrawOverlays(this)
+        ) {
+            MeemoFloatingOrbService.start(this)
+        }
     }
 }

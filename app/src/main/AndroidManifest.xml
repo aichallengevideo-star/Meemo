@@ -5,8 +5,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Notifications permission (Android 13+) requested in first-run wizard for active session status. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Phase 5: Optional floating sphere overlay (user grants in Android Settings). -->
+    <!-- Phase 5: Optional floating avatar overlay (user grants in Android Settings). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Phase 6: Opt-in foreground session notification service (Android 14–16 compliant). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Network status + HTTPS Cloud AI / Voice calls. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -46,6 +49,11 @@
 
         <service
             android:name=".overlay.MeemoFloatingOrbService"
+            android:exported="false" />
+
+        <service
+            android:name=".service.MeemoForegroundService"
+            android:foregroundServiceType="microphone"
             android:exported="false" />
     </application>
 

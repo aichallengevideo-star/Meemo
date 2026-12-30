@@ -4,8 +4,12 @@ import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
@@ -21,20 +25,21 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import com.meemo.app.MainActivity
+import com.meemo.app.R
 import kotlin.math.abs
+import kotlin.math.sin
 
 /**
- * Phase 5: Draggable breathing floating sphere overlay (`SYSTEM_ALERT_WINDOW`).
- * - Appears ONLY after explicit user-granted Android overlay permission.
- * - Tap sphere -> restores full-screen MEEMO and removes overlay cleanly.
- * - Tap obvious `×` close badge -> removes overlay cleanly immediately.
- * - Drag anywhere -> snaps smoothly to left/right screen edge on release.
- * - Zero hidden microphone recording (respects Android 15/16 background rules).
+ * Phase 5/6 Upgraded Floating Avatar Overlay (`SYSTEM_ALERT_WINDOW`):
+ * - Displays the ACTUAL cute MEEMO cyber-neko anime girl avatar in a compact circular frame!
+ * - Subtle human-like breathing bob + head-tilt sway + glowing rotating cyan/violet halo rings!
+ * - Automatically spawns when the user leaves the app (unless explicitly ended).
+ * - Tap avatar -> restores full-screen MEEMO; Drag -> snaps to edge; Tap `×` -> closes cleanly.
  */
 class MeemoFloatingOrbService : Service() {
 
     private var windowManager: WindowManager? = null
-    private var orbView: FloatingOrbView? = null
+    private var orbView: FloatingAvatarView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -47,8 +52,8 @@ class MeemoFloatingOrbService : Service() {
         }
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         val density = resources.displayMetrics.density
-        val widthPx = (72 * density).toInt()
-        val heightPx = (98 * density).toInt() // includes obvious `×` close badge underneath!
+        val widthPx = (78 * density).toInt()
+        val heightPx = (104 * density).toInt()
 
         val params = WindowManager.LayoutParams(
             widthPx,
@@ -58,12 +63,12 @@ class MeemoFloatingOrbService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = resources.displayMetrics.widthPixels - widthPx - (12 * density).toInt()
-            y = (resources.displayMetrics.heightPixels * 0.34f).toInt()
+            x = resources.displayMetrics.widthPixels - widthPx - (10 * density).toInt()
+            y = (resources.displayMetrics.heightPixels * 0.30f).toInt()
         }
         layoutParams = params
 
-        val view = FloatingOrbView(
+        val view = FloatingAvatarView(
             context = this,
             onTapRestore = {
                 val launch = Intent(this, MainActivity::class.java).apply {
@@ -72,11 +77,9 @@ class MeemoFloatingOrbService : Service() {
                 startActivity(launch)
                 stopSelf()
             },
-            onTapClose = {
-                stopSelf()
-            },
+            onTapClose = { stopSelf() },
             onDragDelta = { dx, dy ->
-                val p = layoutParams ?: return@FloatingOrbView
+                val p = layoutParams ?: return@FloatingAvatarView
                 p.x += dx
                 p.y = (p.y + dy).coerceIn(0, (resources.displayMetrics.heightPixels - heightPx).coerceAtLeast(0))
                 try {
@@ -84,9 +87,7 @@ class MeemoFloatingOrbService : Service() {
                 } catch (_: Exception) {
                 }
             },
-            onDragRelease = {
-                snapToEdge(widthPx)
-            }
+            onDragRelease = { snapToEdge(widthPx) }
         )
         orbView = view
         try {
@@ -101,8 +102,7 @@ class MeemoFloatingOrbService : Service() {
         val screenW = resources.displayMetrics.widthPixels
         val margin = (8 * resources.displayMetrics.density).toInt()
         val targetX = if (p.x + widthPx / 2 < screenW / 2) margin else screenW - widthPx - margin
-        val startX = p.x
-        ValueAnimator.ofInt(startX, targetX).apply {
+        ValueAnimator.ofInt(p.x, targetX).apply {
             duration = 220L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
@@ -119,9 +119,7 @@ class MeemoFloatingOrbService : Service() {
     override fun onDestroy() {
         orbView?.stopAnimations()
         try {
-            if (orbView != null) {
-                windowManager?.removeView(orbView)
-            }
+            if (orbView != null) windowManager?.removeView(orbView)
         } catch (_: Exception) {
         }
         orbView = null
@@ -149,7 +147,7 @@ class MeemoFloatingOrbService : Service() {
     }
 }
 
-private class FloatingOrbView(
+private class FloatingAvatarView(
     context: Context,
     private val onTapRestore: () -> Unit,
     private val onTapClose: () -> Unit,
@@ -158,7 +156,7 @@ private class FloatingOrbView(
 ) : View(context) {
 
     private var rotDeg = 0f
-    private var pulse = 0f
+    private var swayPhase = 0f
     private var downRawX = 0f
     private var downRawY = 0f
     private var lastRawX = 0f
@@ -168,14 +166,22 @@ private class FloatingOrbView(
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val avatarPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#E0F7FF")
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
 
+    private val avatarBitmap: Bitmap? = try {
+        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+        BitmapFactory.decodeResource(resources, R.drawable.meemo_char_idle, opts)
+    } catch (_: Exception) {
+        null
+    }
+
     private val rotAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 6000L
+        duration = 6500L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
@@ -185,12 +191,12 @@ private class FloatingOrbView(
         start()
     }
 
-    private val pulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1900L
+    private val swayAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+        duration = 3200L
         repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
+        interpolator = LinearInterpolator()
         addUpdateListener {
-            pulse = it.animatedValue as Float
+            swayPhase = it.animatedValue as Float
             invalidate()
         }
         start()
@@ -198,46 +204,62 @@ private class FloatingOrbView(
 
     fun stopAnimations() {
         rotAnimator.cancel()
-        pulseAnimator.cancel()
+        swayAnimator.cancel()
     }
 
     override fun onDraw(canvas: Canvas) {
         val d = resources.displayMetrics.density
         val cx = width / 2f
-        val orbCy = 36f * d
-        val baseR = 27f * d
+        val bobY = sin(swayPhase) * 2.2f * d
+        val tilt = sin(swayPhase * 0.7f) * 4.5f
+        val orbCy = 39f * d + bobY
+        val baseR = 29f * d
 
-        // Outer soft neon cyan/violet halo
+        // Outer glowing cyan/violet halo
         fillPaint.shader = RadialGradient(
-            cx, orbCy, baseR * (1.28f + 0.1f * pulse),
-            intArrayOf(Color.parseColor("#9900E5FF"), Color.parseColor("#44B35CFF"), Color.TRANSPARENT),
+            cx, orbCy, baseR * 1.24f,
+            intArrayOf(Color.parseColor("#8800E5FF"), Color.parseColor("#44B35CFF"), Color.TRANSPARENT),
             null,
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, orbCy, baseR * (1.28f + 0.1f * pulse), fillPaint)
+        canvas.drawCircle(cx, orbCy, baseR * 1.24f, fillPaint)
         fillPaint.shader = null
 
-        // Inner dark core
-        fillPaint.color = Color.parseColor("#EE040B16")
-        canvas.drawCircle(cx, orbCy, baseR * 0.88f, fillPaint)
+        // Anime girl circular avatar cropped on her cute smiling face!
+        avatarBitmap?.let { bmp ->
+            val r = baseR * 0.90f
+            canvas.save()
+            canvas.rotate(tilt, cx, orbCy)
+            val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val scale = (r * 2.35f) / bmp.width.coerceAtLeast(1)
+            val matrix = Matrix().apply {
+                setScale(scale, scale)
+                postTranslate(cx - bmp.width * scale * 0.51f, orbCy - bmp.height * scale * 0.365f)
+            }
+            shader.setLocalMatrix(matrix)
+            avatarPaint.shader = shader
+            canvas.drawCircle(cx, orbCy, r, avatarPaint)
+            canvas.restore()
+        } ?: run {
+            fillPaint.color = Color.parseColor("#EE040B16")
+            canvas.drawCircle(cx, orbCy, baseR * 0.90f, fillPaint)
+            textPaint.textSize = 18f * d
+            canvas.drawText("M", cx, orbCy + 6f * d, textPaint)
+        }
 
-        // Orbiting cyan + violet arcs
-        val arcRect = RectF(cx - baseR * 0.94f, orbCy - baseR * 0.94f, cx + baseR * 0.94f, orbCy + baseR * 0.94f)
+        // Orbiting cyan + violet neon rings
+        val arcRect = RectF(cx - baseR * 0.96f, orbCy - baseR * 0.96f, cx + baseR * 0.96f, orbCy + baseR * 0.96f)
         ringPaint.strokeWidth = 2.6f * d
         ringPaint.strokeCap = Paint.Cap.ROUND
         ringPaint.color = Color.parseColor("#00E5FF")
-        canvas.drawArc(arcRect, rotDeg, 150f, false, ringPaint)
+        canvas.drawArc(arcRect, rotDeg, 155f, false, ringPaint)
         ringPaint.color = Color.parseColor("#B35CFF")
-        canvas.drawArc(arcRect, rotDeg + 180f, 120f, false, ringPaint)
+        canvas.drawArc(arcRect, rotDeg + 180f, 125f, false, ringPaint)
 
-        // Center MEEMO "M" badge
-        textPaint.textSize = 18f * d
-        canvas.drawText("M", cx, orbCy + 6.5f * d, textPaint)
-
-        // Obvious accessible `×` close button pill below the sphere
-        val closeCy = 81f * d
+        // Obvious `×` close button badge
+        val closeCy = 86f * d
         val closeR = 11f * d
-        fillPaint.color = Color.parseColor("#DD101A2C")
+        fillPaint.color = Color.parseColor("#EE0E1A2E")
         canvas.drawCircle(cx, closeCy, closeR, fillPaint)
         ringPaint.strokeWidth = 1.4f * d
         ringPaint.color = Color.parseColor("#FFFF4D5A")
@@ -262,9 +284,7 @@ private class FloatingOrbView(
                 if (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop) {
                     moved = true
                 }
-                if (moved) {
-                    onDragDelta(dx.toInt(), dy.toInt())
-                }
+                if (moved) onDragDelta(dx.toInt(), dy.toInt())
                 lastRawX = event.rawX
                 lastRawY = event.rawY
                 return true
@@ -274,11 +294,7 @@ private class FloatingOrbView(
                     onDragRelease()
                 } else {
                     val d = resources.displayMetrics.density
-                    if (event.y >= 67f * d) {
-                        onTapClose()
-                    } else {
-                        onTapRestore()
-                    }
+                    if (event.y >= 72f * d) onTapClose() else onTapRestore()
                 }
                 return true
             }

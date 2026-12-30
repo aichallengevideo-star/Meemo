@@ -386,6 +386,16 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 },
+                onHearingSpeech = {
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
+                    }
+                },
+                onTranscribing = {
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = "समझ रही हूँ...") }
+                    }
+                },
                 onUtteranceCaptured = { transcript ->
                     viewModelScope.launch {
                         _uiState.update { it.copy(liveTranscript = transcript) }
@@ -810,6 +820,16 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                         if (_uiState.value.assistantState == AssistantState.LISTENING) {
                             _uiState.update { it.copy(audioLevel = level) }
                         }
+                    }
+                },
+                onHearingSpeech = {
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = "सुन रही हूँ...") }
+                    }
+                },
+                onTranscribing = {
+                    viewModelScope.launch {
+                        _uiState.update { it.copy(liveTranscript = "समझ रही हूँ...") }
                     }
                 },
                 onUtteranceCaptured = { transcript ->

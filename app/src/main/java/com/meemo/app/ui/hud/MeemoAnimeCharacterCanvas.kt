@@ -128,6 +128,21 @@ fun MeemoAnimeCharacterCanvas(
         animateFloatAsState(targetValue = 0f, label = "ringStatic")
     }
 
+    // Secondary incommensurate rhythm for organic, non-robotic human-like head & shoulder motion!
+    val lookPhase by if (shouldAnimate) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI.toFloat()),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6_900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "lookPhase"
+        )
+    } else {
+        animateFloatAsState(targetValue = 0f, label = "lookStatic")
+    }
+
     val gestureWave by if (shouldAnimate) {
         transition.animateFloat(
             initialValue = -1f,
@@ -143,8 +158,27 @@ fun MeemoAnimeCharacterCanvas(
     }
 
     val breath = sin(breathPhase)
-    val bobPx = breath * 5f + (if (state == AssistantState.SPEAKING) -smoothAudio * 6f else 0f)
-    val breathScale = 1f + breath * 0.014f + (if (state == AssistantState.SPEAKING) smoothAudio * 0.022f else 0f)
+    val lookX = sin(lookPhase)
+    val lookY = sin(lookPhase * 1.4f + 0.8f)
+
+    val swayX = lookX * (if (state == AssistantState.SPEAKING) 7.5f else 5.2f)
+    val bobPx = breath * 6.5f + lookY * 2.5f + (if (state == AssistantState.SPEAKING) -smoothAudio * 8f else 0f)
+    val headTiltZ = when {
+        state == AssistantState.LISTENING -> 3.6f + lookX * 1.9f
+        state == AssistantState.THINKING -> -3.8f + lookX * 1.5f
+        state == AssistantState.SPEAKING -> lookX * 2.6f + gestureWave * (1.2f + smoothAudio * 2.2f)
+        isGreetingWave -> gestureWave * 3.4f
+        else -> lookX * 2.4f + breath * 0.9f
+    }
+    // Live2D-style subtle 3D perspective head turn & speaking nod!
+    val headTurnY = lookX * (if (state == AssistantState.THINKING) 9.5f else 6.8f)
+    val headNodX = when (state) {
+        AssistantState.SPEAKING -> sin(breathPhase * 2f) * (2.5f + smoothAudio * 4.2f)
+        AssistantState.LISTENING -> 3.2f + lookY * 1.8f
+        AssistantState.THINKING -> -2.8f + lookY * 1.6f
+        else -> lookY * 2.8f
+    }
+    val breathScale = 1f + breath * 0.016f + (if (state == AssistantState.SPEAKING) smoothAudio * 0.025f else 0f)
 
     val cyan = if (state == AssistantState.OFFLINE) MeemoColors.MutedSlate else MeemoColors.CyanCore
     val ringAccent = when (state) {
@@ -161,7 +195,12 @@ fun MeemoAnimeCharacterCanvas(
                 .aspectRatio(0.75f)
                 .clip(RoundedCornerShape(48))
                 .graphicsLayer {
+                    cameraDistance = 16f * density
+                    translationX = swayX
                     translationY = bobPx
+                    rotationZ = headTiltZ
+                    rotationY = headTurnY
+                    rotationX = headNodX
                     scaleX = breathScale
                     scaleY = breathScale
                     alpha = if (state == AssistantState.PAUSED) 0.72f else 1f

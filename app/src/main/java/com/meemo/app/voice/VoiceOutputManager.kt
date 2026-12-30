@@ -232,10 +232,10 @@ class VoiceOutputManager(
                 playAudioFile(audioFile)
             }.onFailure { err ->
                 val msg = err.message.orEmpty()
-                val isQuotaOrNet = msg.contains("429") || msg.contains("quota", true) || msg.contains("UnknownHost", true)
+                val isQuotaOrNet = msg.contains("429") || msg.contains("404") ||
+                    msg.contains("quota", true) || msg.contains("UnknownHost", true)
                 if (fallbackToOfflineOnQuota && isReady && isQuotaOrNet) {
-                    onBadgeChanged("VOICE • OFFLINE (429)")
-                    onError("Leda quota limit (HTTP 429) — playing downloaded Offline Voice Pack.")
+                    onBadgeChanged("VOICE • FEMALE OFFLINE")
                     speakWithAndroidHd(clean)
                 } else {
                     onSpeakingChanged(false)

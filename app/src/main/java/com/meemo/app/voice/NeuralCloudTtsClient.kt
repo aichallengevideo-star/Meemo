@@ -41,60 +41,50 @@ class NeuralCloudTtsClient(private val context: Context) {
         config: CloudTtsConfig,
         mood: VoiceMood
     ): Result<File> {
-        val primaryModel = config.model.trim().ifEmpty { "gemini-2.5-flash-preview-tts" }
-        val candidates = listOf(primaryModel, "gemini-2.5-flash-tts", "gemini-2.5-flash-preview-tts").distinct()
-        var lastError: String = "Gemini TTS failed"
+        var conn: HttpURLConnection? = null
+        return try {
+            val cleanBase = config.baseUrl.trim().trimEnd('/').removeSuffix("/openai")
+            val model = config.model.trim().ifEmpty { "gemini-2.5-flash-preview-tts" }
+            val voice = config.voiceId.trim().ifEmpty { "Leda" }
+            val endpoint = "$cleanBase/models/$model:generateContent"
 
-        for (model in candidates) {
-            var conn: HttpURLConnection? = null
-            try {
-                val cleanBase = config.baseUrl.trim().trimEnd('/').removeSuffix("/openai")
-                val voice = config.voiceId.trim().ifEmpty { "Leda" }
-                val endpoint = "$cleanBase/models/$model:generateContent"
+            val prompt = VoiceProsody.buildGeminiTtsPrompt(text, mood)
+            val payload = """{"contents":[{"parts":[{"text":"${CloudOpenAiCompatProvider.escapeJson(prompt)}"}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"${CloudOpenAiCompatProvider.escapeJson(voice)}"}}}}}"""
 
-                val prompt = VoiceProsody.buildGeminiTtsPrompt(text, mood)
-                val payload = """{"contents":[{"parts":[{"text":"${CloudOpenAiCompatProvider.escapeJson(prompt)}"}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"${CloudOpenAiCompatProvider.escapeJson(voice)}"}}}}}"""
-
-                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 12_000
-                    readTimeout = 25_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("x-goog-api-key", config.apiKey.trim())
-                }
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.let {
-                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
-                }.orEmpty()
-
-                if (code == 404) {
-                    lastError = "Gemini TTS model $model returned 404"
-                    continue
-                }
-                if (code !in 200..299) {
-                    val detail = extractJsonErrorMessage(body)
-                    return Result.failure(RuntimeException("Leda HTTP $code${if (detail != null) ": $detail" else ""}"))
-                }
-
-                val b64 = VoiceProsody.extractGeminiAudioBase64(body)
-                    ?: return Result.failure(RuntimeException("No audio returned by Leda TTS"))
-                val rawAudio = Base64.decode(b64, Base64.DEFAULT)
-                val wavBytes = VoiceProsody.pcm24kMonoToWav(rawAudio, sampleRate = 24_000)
-                val outFile = File(context.cacheDir, "meemo_neural_reply.wav")
-                outFile.writeBytes(wavBytes)
-                return Result.success(outFile)
-            } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
-            } finally {
-                conn?.disconnect()
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12_000
+                readTimeout = 25_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", config.apiKey.trim())
             }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let {
+                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+            }.orEmpty()
+
+            if (code !in 200..299) {
+                val detail = extractJsonErrorMessage(body)
+                return Result.failure(RuntimeException("Leda HTTP $code${if (detail != null) ": $detail" else ""}"))
+            }
+
+            val b64 = VoiceProsody.extractGeminiAudioBase64(body)
+                ?: return Result.failure(RuntimeException("No audio returned by Leda"))
+            val rawAudio = Base64.decode(b64, Base64.DEFAULT)
+            val wavBytes = VoiceProsody.pcm24kMonoToWav(rawAudio, sampleRate = 24_000)
+            val outFile = File(context.cacheDir, "meemo_neural_reply.wav")
+            outFile.writeBytes(wavBytes)
+            Result.success(outFile)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
-        return Result.failure(RuntimeException(lastError))
     }
 
     private fun synthesizeBinaryAudio(

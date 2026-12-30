@@ -7,8 +7,6 @@ import android.media.MediaRecorder
 import android.util.Base64
 import com.meemo.app.ai.CloudOpenAiCompatProvider
 import com.meemo.app.core.VoiceProsody
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
@@ -17,10 +15,12 @@ import java.net.URL
 import kotlin.math.sqrt
 
 /**
- * 100% BEEP-FREE Hands-Free Voice Capture using [AudioRecord] + Gemini 2.5 Flash native audio transcription.
- * Eliminates BOTH:
- * - Android SpeechRecognizer's constant mic-on / mic-off beep sounds
- * - SpeechRecognizer ERROR_SERVER_DISCONNECTED (code 11)
+ * Noise-immune, 100% BEEP-FREE Hands-Free Voice Capture using [AudioRecord] + Gemini audio transcription.
+ * Upgrades:
+ * - Auto-calibrates room noise floor during first 0.5s so fans/AC never lock VAD open!
+ * - Requires 3 consecutive speech frames above adaptive threshold before starting capture (ignores taps/clicks).
+ * - Crisp 8s max clip + 0.85s end silence for snappy real-time replies.
+ * - Reports explicit `onHearingSpeech`, `onTranscribing`, and `onTranscriptionError` statuses!
  */
 class SilentVoiceCapture {
 
@@ -49,6 +49,8 @@ class SilentVoiceCapture {
     fun startLoop(
         apiKeyProvider: () -> String,
         onRmsLevel: (Float) -> Unit,
+        onHearingSpeech: () -> Unit = {},
+        onTranscribing: () -> Unit = {},
         onUtteranceCaptured: (transcript: String) -> Unit,
         onStatusError: (String) -> Unit
     ) {
@@ -80,13 +82,26 @@ class SilentVoiceCapture {
 
                 val buffer = ShortArray(1024)
                 val utteranceStream = ByteArrayOutputStream()
-                var noiseFloor = 450.0
+                val preRoll = ArrayDeque<ByteArray>()
+
+                // Step 1: Calibrate background room noise floor (first ~0.5s = 8 chunks)
+                var calSum = 0.0
+                var calCount = 0
+                while (active && calCount < 8) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        calSum += computeRms(buffer, read)
+                        calCount++
+                    }
+                }
+                var noiseFloor = if (calCount > 0) (calSum / calCount).coerceIn(200.0, 2200.0) else 500.0
+
                 var isSpeaking = false
+                var consecutiveLoud = 0
                 var silenceChunks = 0
                 var speechChunks = 0
-                // ~16 chunks/sec at 1024 samples @ 16 kHz
-                val maxSpeechChunks = 16 * 12 // 12 seconds max clip
-                val endSilenceChunks = 18     // ~1.1s natural silence ends turn
+                val maxSpeechChunks = 16 * 8 // 8s max utterance so background noise never traps it!
+                val endSilenceChunks = 13    // ~0.82s silence ends turn snappily
 
                 while (active && !Thread.currentThread().isInterrupted) {
                     val read = recorder.read(buffer, 0, buffer.size)
@@ -94,39 +109,51 @@ class SilentVoiceCapture {
 
                     if (paused) {
                         isSpeaking = false
+                        consecutiveLoud = 0
                         silenceChunks = 0
                         speechChunks = 0
+                        preRoll.clear()
                         utteranceStream.reset()
                         onRmsLevel(0f)
                         continue
                     }
 
-                    // Compute RMS amplitude
-                    var sumSq = 0.0
-                    for (i in 0 until read) {
-                        val s = buffer[i].toDouble()
-                        sumSq += s * s
-                    }
-                    val rms = sqrt(sumSq / read)
-                    val normalized = ((rms - 150.0) / 3600.0).toFloat().coerceIn(0f, 1f)
+                    val rms = computeRms(buffer, read)
+                    // Strong noise-rejecting threshold adapted to calibrated room noise floor
+                    val startThreshold = (noiseFloor * 3.3).coerceAtLeast(noiseFloor + 950.0).coerceIn(1450.0, 4800.0)
+                    val keepThreshold = startThreshold * 0.62
+
+                    val normalized = ((rms - noiseFloor) / (startThreshold * 1.8)).toFloat().coerceIn(0f, 1f)
                     onRmsLevel(normalized)
 
-                    val threshold = (noiseFloor * 2.7).coerceIn(950.0, 2800.0)
+                    val chunkBytes = shortsToBytesLE(buffer, read)
 
                     if (!isSpeaking) {
-                        // Slowly adapt background room noise floor
-                        noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(200.0, 950.0)
-                        if (rms > threshold) {
-                            isSpeaking = true
-                            silenceChunks = 0
-                            speechChunks = 1
-                            utteranceStream.reset()
-                            writeShortsLE(utteranceStream, buffer, read)
+                        if (rms > startThreshold) {
+                            consecutiveLoud++
+                            if (preRoll.size >= 4) preRoll.removeFirst()
+                            preRoll.addLast(chunkBytes)
+                            if (consecutiveLoud >= 3) {
+                                // Confirmed human voice onset!
+                                isSpeaking = true
+                                speechChunks = preRoll.size
+                                silenceChunks = 0
+                                utteranceStream.reset()
+                                preRoll.forEach { utteranceStream.write(it) }
+                                preRoll.clear()
+                                onHearingSpeech()
+                            }
+                        } else {
+                            consecutiveLoud = 0
+                            if (preRoll.size >= 4) preRoll.removeFirst()
+                            preRoll.addLast(chunkBytes)
+                            // Adapt noise floor smoothly to fans / AC hum
+                            noiseFloor = (noiseFloor * 0.94 + rms * 0.06).coerceIn(200.0, 2200.0)
                         }
                     } else {
                         speechChunks++
-                        writeShortsLE(utteranceStream, buffer, read)
-                        if (rms < threshold * 0.72) {
+                        utteranceStream.write(chunkBytes)
+                        if (rms < keepThreshold) {
                             silenceChunks++
                         } else {
                             silenceChunks = 0
@@ -134,27 +161,38 @@ class SilentVoiceCapture {
 
                         if (silenceChunks >= endSilenceChunks || speechChunks >= maxSpeechChunks) {
                             val pcmBytes = utteranceStream.toByteArray()
-                            val capturedEnough = speechChunks >= 6 // ignore tiny clicks/taps (<0.38s)
+                            val hitNoiseCap = speechChunks >= maxSpeechChunks && silenceChunks < 3
+                            val validLength = speechChunks >= 7 // >= ~0.43s
                             isSpeaking = false
+                            consecutiveLoud = 0
                             silenceChunks = 0
                             speechChunks = 0
                             utteranceStream.reset()
                             onRmsLevel(0f)
 
-                            if (capturedEnough && apiKeyProvider().isNotBlank()) {
+                            if (hitNoiseCap) {
+                                // Re-raise noise floor if continuous fan/music hit 8s cap
+                                noiseFloor = (noiseFloor * 1.35).coerceAtMost(2400.0)
+                            } else if (validLength && apiKeyProvider().isNotBlank()) {
                                 paused = true
+                                onTranscribing()
                                 val wavBytes = VoiceProsody.pcm24kMonoToWav(pcmBytes, sampleRate = sampleRate)
-                                val transcript = transcribeWithGemini(wavBytes, apiKeyProvider().trim())
-                                if (!transcript.isNullOrBlank()) {
-                                    onUtteranceCaptured(transcript.trim())
-                                } else {
+                                val result = transcribeWithGemini(wavBytes, apiKeyProvider().trim())
+                                result.onSuccess { text ->
+                                    if (text.isNotBlank()) {
+                                        onUtteranceCaptured(text.trim())
+                                    } else {
+                                        paused = false
+                                    }
+                                }.onFailure { err ->
                                     paused = false
+                                    onStatusError(err.message ?: "Voice transcription error")
                                 }
                             }
                         }
                     }
                 }
-            } catch (e: SecurityException) {
+            } catch (_: SecurityException) {
                 onStatusError("Microphone permission required.")
             } catch (e: Exception) {
                 if (active) {
@@ -179,21 +217,34 @@ class SilentVoiceCapture {
         }
     }
 
-    private fun writeShortsLE(out: ByteArrayOutputStream, data: ShortArray, count: Int) {
+    private fun computeRms(buf: ShortArray, count: Int): Double {
+        var sumSq = 0.0
         for (i in 0 until count) {
-            val v = data[i].toInt()
-            out.write(v and 0xFF)
-            out.write((v shr 8) and 0xFF)
+            val s = buf[i].toDouble()
+            sumSq += s * s
         }
+        return sqrt(sumSq / count)
     }
 
-    private fun transcribeWithGemini(wavBytes: ByteArray, apiKey: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-            val payload = """{"contents":[{"parts":[{"text":"Transcribe this short speech accurately in Hindi/Hinglish/English exactly as spoken. Return ONLY the spoken words, nothing else. If it is only silence or noise, return empty string."},{"inline_data":{"mime_type":"audio/wav","data":"$b64"}}]}],"generationConfig":{"temperature":0.0,"maxOutputTokens":120}}"""
-            val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest")
-            for (model in models) {
+    private fun shortsToBytesLE(data: ShortArray, count: Int): ByteArray {
+        val out = ByteArray(count * 2)
+        for (i in 0 until count) {
+            val v = data[i].toInt()
+            out[i * 2] = (v and 0xFF).toByte()
+            out[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    private fun transcribeWithGemini(wavBytes: ByteArray, apiKey: String): Result<String> {
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val payload = """{"contents":[{"parts":[{"text":"Transcribe ONLY the clear human speech in this audio (Hindi, Hinglish, or English). Return empty string if it is only background noise, fan sound, or silence."},{"inline_data":{"mime_type":"audio/wav","data":"$b64"}}]}],"generationConfig":{"temperature":0.0,"maxOutputTokens":120}}"""
+        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest")
+        var lastErr = "Transcription failed"
+
+        for (model in models) {
+            var conn: HttpURLConnection? = null
+            try {
                 val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
                 conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -205,25 +256,28 @@ class SilentVoiceCapture {
                 }
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
-                if (code == 404) {
-                    conn.disconnect()
-                    conn = null
-                    continue
-                }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val body = stream?.let {
                     BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
                 }.orEmpty()
-                if (code in 200..299) {
-                    return CloudOpenAiCompatProvider.extractGeminiText(body)
+                if (code == 404) {
+                    lastErr = "STT HTTP 404"
+                    continue
                 }
-                return null
+                if (code == 429) {
+                    return Result.failure(RuntimeException("Voice STT quota reached (HTTP 429). Use Chat or wait a minute."))
+                }
+                if (code in 200..299) {
+                    val txt = CloudOpenAiCompatProvider.extractGeminiText(body).orEmpty().trim()
+                    return Result.success(txt)
+                }
+                return Result.failure(RuntimeException("Voice STT HTTP $code"))
+            } catch (e: Exception) {
+                lastErr = "STT ${e.javaClass.simpleName}"
+            } finally {
+                conn?.disconnect()
             }
-            null
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
         }
+        return Result.failure(RuntimeException(lastErr))
     }
 }
