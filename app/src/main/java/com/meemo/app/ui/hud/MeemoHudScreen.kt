@@ -133,6 +133,11 @@ fun MeemoHudScreen(
     onPitchChanged: (Float) -> Unit,
     onTestVoice: () -> Unit,
     onPreviewState: (AssistantState) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onToggleScreenNumbers: () -> Unit = {},
+    onTestCursorGlide: () -> Unit = {},
+    onHideCursorOverlay: () -> Unit = {},
+    onUseOllamaPreset: () -> Unit = {},
     onDismissNotice: () -> Unit
 ) {
     val context = LocalContext.current
@@ -658,7 +663,12 @@ fun MeemoHudScreen(
             onRateChanged = onRateChanged,
             onPitchChanged = onPitchChanged,
             onTestVoice = onTestVoice,
-            onPreviewState = onPreviewState
+            onPreviewState = onPreviewState,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+            onToggleScreenNumbers = onToggleScreenNumbers,
+            onTestCursorGlide = onTestCursorGlide,
+            onHideCursorOverlay = onHideCursorOverlay,
+            onUseOllamaPreset = onUseOllamaPreset
         )
     }
 

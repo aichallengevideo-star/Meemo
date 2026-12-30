@@ -28,6 +28,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,9 +86,15 @@ fun QuickSettingsSheet(
     onRateChanged: (Float) -> Unit,
     onPitchChanged: (Float) -> Unit,
     onTestVoice: () -> Unit,
-    onPreviewState: (AssistantState) -> Unit
+    onPreviewState: (AssistantState) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onToggleScreenNumbers: () -> Unit = {},
+    onTestCursorGlide: () -> Unit = {},
+    onHideCursorOverlay: () -> Unit = {},
+    onUseOllamaPreset: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val agentStatus by com.meemo.app.agent.ScreenAgentBridge.status.collectAsState()
     var editedName by remember(uiState.preferredName) { mutableStateOf(uiState.preferredName) }
 
     var aiMode by remember(uiState.aiConfig.mode) { mutableStateOf(uiState.aiConfig.mode) }
@@ -143,6 +150,78 @@ fun QuickSettingsSheet(
                 },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            HorizontalDivider(color = MeemoColors.MutedSlate.copy(alpha = 0.35f))
+
+            // OpenSky / Skydive AI Cursor Control Panel (0 API Key!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MeemoColors.BgDeepNavy)
+                    .border(
+                        1.dp,
+                        if (agentStatus.isServiceEnabled) MeemoColors.SuccessTeal else MeemoColors.CyanCore.copy(alpha = 0.6f),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SKYDIVE AI CURSOR (0 API KEY)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MeemoColors.CyanCore
+                    )
+                    Text(
+                        text = if (agentStatus.isServiceEnabled) "ACTIVE ✓" else "OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (agentStatus.isServiceEnabled) MeemoColors.SuccessTeal else MeemoColors.AmberSoft
+                    )
+                }
+                Text(
+                    text = "Voice: \"numbers dikhao\", \"5 click karo\", \"cursor upar/left/right\", \"scroll down\", \"Search par click karo\", \"type hello\", \"back\". Passwords & UPI apps auto-blocked!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MeemoColors.TextSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HudActionButton(
+                        label = if (agentStatus.isServiceEnabled) "Settings" else "Enable Cursor",
+                        accentColor = if (agentStatus.isServiceEnabled) MeemoColors.SuccessTeal else MeemoColors.AmberAccent,
+                        isActive = !agentStatus.isServiceEnabled,
+                        onClick = onOpenAccessibilitySettings
+                    )
+                    HudActionButton(
+                        label = if (agentStatus.showingNumbers) "Hide #" else "Show #",
+                        accentColor = MeemoColors.CyanCore,
+                        onClick = {
+                            onDismiss()
+                            onToggleScreenNumbers()
+                        }
+                    )
+                    HudActionButton(
+                        label = "Test Glide",
+                        accentColor = MeemoColors.CyanElectric,
+                        onClick = {
+                            onDismiss()
+                            onTestCursorGlide()
+                        }
+                    )
+                    HudActionButton(
+                        label = "Hide",
+                        accentColor = MeemoColors.MutedSlate,
+                        onClick = onHideCursorOverlay
+                    )
+                }
+            }
 
             // Preferred Name
             Text("PERSONALIZATION (LOCAL ONLY)", style = MaterialTheme.typography.labelMedium)
@@ -286,6 +365,20 @@ fun QuickSettingsSheet(
                     }
                 }
             }
+
+            HudActionButton(
+                label = "1-Tap Local Ollama (127.0.0.1 • Free No-Key)",
+                accentColor = MeemoColors.SuccessTeal,
+                onClick = {
+                    aiMode = AiMode.HYBRID
+                    aiPreset = AiProviderPreset.CUSTOM
+                    aiBaseUrl = "http://127.0.0.1:11434/v1"
+                    aiModel = "qwen2.5:1.5b"
+                    aiApiKey = ""
+                    onUseOllamaPreset()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -29,7 +29,8 @@ class AiRouter(
             return localProvider.generate(userPrompt, history, preferredName, telemetry, config, memoriesBlock)
         }
 
-        if (!isNetworkAvailable) {
+        val isLocalLoopback = isLocalLoopbackUrl(config.baseUrl)
+        if (!isNetworkAvailable && !isLocalLoopback) {
             val fallbackText = LocalAssistantEngine.respond(userPrompt, preferredName, telemetry)
             return AiResult.Fallback(
                 text = fallbackText,
@@ -66,6 +67,15 @@ class AiRouter(
     }
 
     companion object {
+        fun isLocalLoopbackUrl(url: String): Boolean {
+            val u = url.trim().lowercase(Locale.ENGLISH)
+            return u.startsWith("http://127.0.0.1") ||
+                u.startsWith("http://localhost") ||
+                u.startsWith("http://10.0.2.2") ||
+                u.startsWith("https://127.0.0.1") ||
+                u.startsWith("https://localhost")
+        }
+
         fun isInstantLocalQuery(prompt: String): Boolean {
             val q = prompt.trim().lowercase(Locale.ENGLISH)
             val asciiWords = listOf(

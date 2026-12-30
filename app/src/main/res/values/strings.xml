@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">MEEMO</string>
+    <string name="meemo_accessibility_desc">Allows MEEMO Skydive AI Cursor to read on-screen button labels, display optional numbered badges, glide the neon cursor, and perform taps, scrolls, or typing ONLY when you command it. Password fields and payment/banking apps are always blocked for your safety.</string>
 </resources>

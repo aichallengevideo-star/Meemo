@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.meemo.app.agent.CursorCommand
+import com.meemo.app.agent.ScreenAgentBridge
+import com.meemo.app.agent.ScreenAgentPlanner
+import com.meemo.app.agent.ScreenCommandParser
 import com.meemo.app.ai.AiConfig
 import com.meemo.app.ai.AiMessage
 import com.meemo.app.ai.AiMode
@@ -1010,7 +1014,91 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // 2. Jarvis Direct Android Task Execution (instant, works offline too!)
+        // 2. Skydive AI Cursor / Set-of-Mark / Screen Automation (100% FREE, 0 API key, offline!)
+        val cursorCmd = ScreenCommandParser.parse(prompt)
+        if (cursorCmd != null) {
+            val reply = executeScreenCursorCommand(cursorCmd)
+            val replyMsg = memoryStore.saveChatMessage(ChatSender.MEEMO, reply, LocalDateTime.now().format(msgTimeFormatter))
+            _uiState.update {
+                it.copy(
+                    chatMessages = it.chatMessages + savedUserMsg + replyMsg,
+                    lastAssistantReply = reply,
+                    lastReplySourceBadge = "SKYDIVE • CURSOR",
+                    isSendingMessage = false,
+                    liveTranscript = prompt,
+                    assistantState = if (!it.isMuted && it.isTtsReady) AssistantState.SPEAKING else AssistantState.IDLE
+                )
+            }
+            if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
+                voiceOutput.speak(reply)
+            } else {
+                maybeAutoRestartListening(delayMs = 480L)
+            }
+            return
+        }
+
+        // 2b. Optional multi-step Skydive Planner ("skydive ..." / "agent ...") using Ollama localhost or Cloud
+        val plannerGoal = extractSkydiveGoal(prompt)
+        if (plannerGoal != null) {
+            val service = ScreenAgentBridge.getService()
+            if (service == null) {
+                val msg = "Skydive प्लानर चलाने के लिए पहले Setup → Skydive AI Cursor में Accessibility चालू करें।"
+                openAccessibilitySettings()
+                val replyMsg = memoryStore.saveChatMessage(ChatSender.MEEMO, msg, LocalDateTime.now().format(msgTimeFormatter))
+                _uiState.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + savedUserMsg + replyMsg,
+                        lastAssistantReply = msg,
+                        lastReplySourceBadge = "SKYDIVE • SETUP",
+                        statusNotice = msg,
+                        isSendingMessage = false,
+                        assistantState = AssistantState.IDLE
+                    )
+                }
+                return
+            }
+            _uiState.update {
+                it.copy(
+                    chatMessages = it.chatMessages + savedUserMsg,
+                    isSendingMessage = true,
+                    assistantState = AssistantState.THINKING,
+                    liveTranscript = plannerGoal
+                )
+            }
+            activePromptJob = viewModelScope.launch {
+                val snap = telemetryMonitor.sample()
+                val finalMsg = ScreenAgentPlanner.runGoal(
+                    goal = plannerGoal,
+                    service = service,
+                    aiRouter = aiRouter,
+                    aiConfig = _uiState.value.aiConfig,
+                    preferredName = _uiState.value.preferredName,
+                    telemetry = snap,
+                    isNetworkAvailable = snap.networkLabel != "OFFLINE",
+                    onProgress = { status ->
+                        _uiState.update { it.copy(statusNotice = status) }
+                    }
+                )
+                val replyMsg = memoryStore.saveChatMessage(ChatSender.MEEMO, finalMsg, LocalDateTime.now().format(msgTimeFormatter))
+                _uiState.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + replyMsg,
+                        lastAssistantReply = finalMsg,
+                        lastReplySourceBadge = "SKYDIVE • DONE",
+                        isSendingMessage = false,
+                        assistantState = if (!it.isMuted && it.isTtsReady) AssistantState.SPEAKING else AssistantState.IDLE
+                    )
+                }
+                if (!_uiState.value.isMuted && _uiState.value.isTtsReady) {
+                    voiceOutput.speak(finalMsg)
+                } else {
+                    maybeAutoRestartListening(delayMs = 520L)
+                }
+            }
+            return
+        }
+
+        // 3. Jarvis Direct Android Task Execution (instant, works offline too!)
         val directAction = DeviceActionParser.parseDirectCommand(prompt)
         if (directAction != null) {
             val exec = DeviceActionExecutor.execute(appContext, directAction, _uiState.value.preferredName)
@@ -1212,6 +1300,81 @@ class MeemoViewModel(application: Application) : AndroidViewModel(application) {
                 audioLevel = if (state == AssistantState.LISTENING || state == AssistantState.SPEAKING) 0.65f else 0f,
                 statusNotice = "Previewing state: ${state.badgeLabel}"
             )
+        }
+    }
+
+    private fun extractSkydiveGoal(raw: String): String? {
+        val m = Regex("^(?:skydive|agent|auto|automate|स्क्रीन पर|ऑटोमेट)\\s*[:\\-]?\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())
+        return m?.groupValues?.get(1)?.trim()?.takeIf { it.length >= 3 }
+    }
+
+    private fun executeScreenCursorCommand(command: CursorCommand): String {
+        if (command is CursorCommand.OpenAgentSettings) {
+            openAccessibilitySettings()
+            return "Accessibility सेटिंग्स खोल रही हूँ — 'MEEMO Skydive Cursor' को ON कर दीजिए!"
+        }
+        val service = ScreenAgentBridge.getService()
+        if (service == null) {
+            openAccessibilitySettings()
+            return "AI Cursor चलाने के लिए Settings → Accessibility → 'MEEMO Skydive Cursor' को एक बार ON कर दीजिए।"
+        }
+        val (_, msg) = service.executeCommand(command)
+        return msg
+    }
+
+    fun openAccessibilitySettings() {
+        try {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+        } catch (_: Exception) {
+            _uiState.update { it.copy(statusNotice = "Open Android Settings → Accessibility → MEEMO Skydive Cursor.") }
+        }
+    }
+
+    fun toggleScreenNumbers() {
+        val service = ScreenAgentBridge.getService()
+        if (service == null) {
+            _uiState.update { it.copy(statusNotice = "Enable 'MEEMO Skydive Cursor' in Accessibility first.") }
+            openAccessibilitySettings()
+            return
+        }
+        val cmd = if (ScreenAgentBridge.status.value.showingNumbers) CursorCommand.HideNumbers else CursorCommand.ShowNumbers
+        val (_, msg) = service.executeCommand(cmd)
+        _uiState.update { it.copy(statusNotice = msg) }
+    }
+
+    fun testCursorGlide() {
+        val service = ScreenAgentBridge.getService()
+        if (service == null) {
+            _uiState.update { it.copy(statusNotice = "Enable 'MEEMO Skydive Cursor' in Accessibility first.") }
+            openAccessibilitySettings()
+            return
+        }
+        service.executeCommand(CursorCommand.Move(0f, 0f, toCenter = true))
+        val (_, msg) = service.executeCommand(CursorCommand.ShowNumbers)
+        _uiState.update { it.copy(statusNotice = "Neon Cursor active! $msg") }
+    }
+
+    fun hideCursorOverlay() {
+        ScreenAgentBridge.getService()?.executeCommand(CursorCommand.HideCursor)
+        _uiState.update { it.copy(statusNotice = "Cursor hidden.") }
+    }
+
+    fun useOllamaLocalPreset() {
+        val ollama = AiConfig(
+            mode = AiMode.HYBRID,
+            preset = AiProviderPreset.CUSTOM,
+            baseUrl = "http://127.0.0.1:11434/v1",
+            model = "qwen2.5:1.5b",
+            apiKey = ""
+        )
+        viewModelScope.launch {
+            settingsRepository.saveAiConfig(ollama)
+            _uiState.update {
+                it.copy(statusNotice = "Ollama Local (127.0.0.1:11434 • qwen2.5:1.5b) configured — zero API key!")
+            }
         }
     }
 

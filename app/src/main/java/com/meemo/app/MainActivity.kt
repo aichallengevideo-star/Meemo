@@ -84,6 +84,11 @@ class MainActivity : ComponentActivity() {
                     onPitchChanged = viewModel::setTtsPitch,
                     onTestVoice = viewModel::testVoice,
                     onPreviewState = viewModel::previewState,
+                    onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
+                    onToggleScreenNumbers = viewModel::toggleScreenNumbers,
+                    onTestCursorGlide = viewModel::testCursorGlide,
+                    onHideCursorOverlay = viewModel::hideCursorOverlay,
+                    onUseOllamaPreset = viewModel::useOllamaLocalPreset,
                     onDismissNotice = viewModel::dismissNotice
                 )
             }

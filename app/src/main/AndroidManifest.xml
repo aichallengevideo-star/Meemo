@@ -78,6 +78,19 @@
             android:name=".service.MeemoForegroundService"
             android:foregroundServiceType="microphone"
             android:exported="false" />
+
+        <service
+            android:name=".agent.MeemoAccessibilityService"
+            android:exported="false"
+            android:label="MEEMO Skydive Cursor"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/meemo_accessibility_service" />
+        </service>
     </application>
 
 </manifest>
